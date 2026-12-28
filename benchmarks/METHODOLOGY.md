@@ -76,5 +76,4 @@ If not every case is labeled, the order is fixed in advance. Commits are sorted 
 ## Known limits
 
 - Five open-source Django projects do not represent all Django code.
-- Two projects that share a coding style with the development set could make held-out results look better than they would elsewhere.
 - Dataset files hold commit IDs, paths and names. They contain no third-party source code.

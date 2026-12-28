@@ -76,6 +76,7 @@ class Ignored:
     location: Location
     operation: str
     model: str | None = None
+    field: str | None = None
 
 
 @dataclass(slots=True)

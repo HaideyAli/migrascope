@@ -417,7 +417,7 @@ class _Reader:
             self.models.setdefault(model.lower(), _Model()).fields[name.lower()] = new
         if new.many_to_many:
             # Stored in a join table, so the model's own table gains no column.
-            self._ignored(node, operation, model)
+            self._ignored(node, operation, model, name)
             return
 
         nullable = boolean(options.keyword.get("null")) is True
@@ -568,9 +568,11 @@ class _Reader:
             Unresolved(location=self._location(node), reason=reason, operation=operation)
         )
 
-    def _ignored(self, node: Node, operation: str, model: str | None = None) -> None:
+    def _ignored(
+        self, node: Node, operation: str, model: str | None = None, field: str | None = None
+    ) -> None:
         self.result.ignored.append(
-            Ignored(location=self._location(node), operation=operation, model=model)
+            Ignored(location=self._location(node), operation=operation, model=model, field=field)
         )
 
 

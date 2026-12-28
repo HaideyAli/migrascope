@@ -1,0 +1,26 @@
+# History is read up to these commits, so later runs see the same input.
+
+[[repo]]
+name = "zulip/zulip"
+role = "dev"
+pin = "c34b9078a0acf58b65bf3f3dd500ac9004468251"
+
+[[repo]]
+name = "saleor/saleor"
+role = "dev"
+pin = "30e96205b5ec2045a8f298aea62f831a296eecfe"
+
+[[repo]]
+name = "netbox-community/netbox"
+role = "heldout"
+pin = "d0ccb7fe26ce1ce9397ea8c2a02857287a751dd1"
+
+[[repo]]
+name = "wagtail/wagtail"
+role = "heldout"
+pin = "3578701d17427a0b19f4c676fe7019162434cf52"
+
+[[repo]]
+name = "pretix/pretix"
+role = "heldout"
+pin = "8dcb625506a15b14844488c6c48b9198f7b8dfb3"
