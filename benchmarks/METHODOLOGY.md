@@ -83,6 +83,35 @@ If a commit renames a model and also changes one of its fields, the field's case
 
 If not every case is labeled, the order is fixed in advance. Commits are sorted by the SHA-256 of `migrascope-v1:<repo>:<commit>`, and one case per commit is taken, in the same hash order, before any commit is used twice. Held-out labeling takes the three repositories in turn.
 
+## Which lines are labeled
+
+These rules, and the scoring rules below, were written before any case was labeled.
+
+A person judges **candidate lines**: every line of the code at the parent commit that
+
+- contains the old name as a whole word, or inside a Django lookup such as `customer__email`,
+- contains a name Django derives from it: `<field>_id`, `get_<field>_display`, the default table name, `<model>_set`, or the field's `related_name`, or
+- was changed or deleted by the historical commit.
+
+These are found by text search and Git alone. No tool under test contributes candidates, and the labeling tool never shows a prediction.
+
+Application code is labeled first. Test files are labeled only if there is time, and always reported separately.
+
+If a case has more than 100 application candidates, a random sample of 100 is labeled. The seed is derived from the case ID. Lines the historical commit changed and lines it did not are sampled separately, half each where both have enough. Each label then counts for as many candidates as it represents. Results state how many cases were sampled.
+
+After a case is labeled, each tool's findings outside its candidate pool are shown for judging, without saying which tool made them, and their number is reported.
+
+A second person labels ten of the same cases without seeing the first person's answers. Agreement is reported as a percentage and as Cohen's kappa.
+
+## Scoring
+
+- **Prediction.** The analyzer gets the code at the parent commit plus the migrations the commit adds. Its predictions for a case are the lines it marks **breaking** for that change, at any confidence. Lines it marks "needs review" are possible uses on values of unknown type. They are scored as a second, separate variant.
+- **Precision** is the share of predicted lines that are affected. **Recall** is the share of affected lines that are predicted. Both pool the lines of all cases.
+- **Migration-level recall** is the share of cases with at least one affected line in which the tool finds at least one of them.
+- "Unsure" lines are left out. Findings in the pool that the sample did not include are left out too, because the weights already account for them.
+- **Confidence intervals** are 95% bootstrap intervals from 2,000 resamples of commits.
+- The candidate pool depends on text matches, so V0 has a recall close to 100% by construction. The fair comparison is the number of false positives at similar recall.
+
 ## Known limits
 
 - Five open-source Django projects do not represent all Django code.
