@@ -1,0 +1,142 @@
+{
+  "rules_version": 1,
+  "parsers": {
+    "sqlglot": "30.41.0",
+    "tree-sitter": "0.27.0",
+    "tree-sitter-python": "0.25.0"
+  },
+  "repos": [
+    {
+      "name": "zulip/zulip",
+      "role": "dev",
+      "pin": "c34b9078a0acf58b65bf3f3dd500ac9004468251",
+      "counts": {
+        "migrations_read": 1077,
+        "main": {
+          "commits": 106,
+          "cases": 158
+        },
+        "zero_code": {
+          "commits": 2,
+          "cases": 2
+        },
+        "excluded": {
+          "added_in_same_commit": 9,
+          "raw_sql_only": 1,
+          "south_migration": 84,
+          "too_many_code_files": 6
+        }
+      },
+      "sha256": {
+        "dev/zulip.cases.jsonl": "57ccd207b8492eb5dbafe42f47411bb0733de8ed9c9eab1476321589229399aa",
+        "dev/zulip.excluded.jsonl": "aba595af03ffb524c9b60c40ec6a959dd66439849d34a3a8c708e38b831a8c86"
+      }
+    },
+    {
+      "name": "saleor/saleor",
+      "role": "dev",
+      "pin": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+      "counts": {
+        "migrations_read": 1663,
+        "main": {
+          "commits": 82,
+          "cases": 190
+        },
+        "zero_code": {
+          "commits": 5,
+          "cases": 8
+        },
+        "excluded": {
+          "added_in_same_commit": 79,
+          "duplicate_change": 12,
+          "raw_sql_only": 15,
+          "south_migration": 38,
+          "too_many_code_files": 136
+        }
+      },
+      "sha256": {
+        "dev/saleor.cases.jsonl": "71fe41dc6f4213d8f7249b0491436c80834f66b056f099231b38cb4de14e1ea3",
+        "dev/saleor.excluded.jsonl": "de3fedd6b6374724da87e78877cba34f8f3dbc264a392164c6e2256f1212faa0"
+      }
+    },
+    {
+      "name": "netbox-community/netbox",
+      "role": "heldout",
+      "pin": "d0ccb7fe26ce1ce9397ea8c2a02857287a751dd1",
+      "counts": {
+        "migrations_read": 1088,
+        "main": {
+          "commits": 57,
+          "cases": 138
+        },
+        "zero_code": {
+          "commits": 1,
+          "cases": 3
+        },
+        "excluded": {
+          "added_in_same_commit": 23,
+          "duplicate_change": 52,
+          "raw_sql_only": 2,
+          "squashed_migration": 51,
+          "too_many_code_files": 67
+        }
+      },
+      "sha256": {
+        "heldout/netbox.cases.jsonl": "680dcbcb76365ebc5a27ae212a1512e98c5dafa81a23ee9735278b91adc2f5bd",
+        "heldout/netbox.excluded.jsonl": "7dd6581d863181ea5d1e76375a448121ce892d7f1d10c50ea463cd12e7ba4c24"
+      }
+    },
+    {
+      "name": "wagtail/wagtail",
+      "role": "heldout",
+      "pin": "3578701d17427a0b19f4c676fe7019162434cf52",
+      "counts": {
+        "migrations_read": 499,
+        "main": {
+          "commits": 13,
+          "cases": 19
+        },
+        "zero_code": {
+          "commits": 0,
+          "cases": 0
+        },
+        "excluded": {
+          "added_in_same_commit": 9,
+          "duplicate_change": 4,
+          "south_migration": 22,
+          "test_app_migration": 35,
+          "too_many_code_files": 1
+        }
+      },
+      "sha256": {
+        "heldout/wagtail.cases.jsonl": "999cfad1401ea5cbe2efed68eec2c2c217e42cf269b90bb600d5d1b175935f2d",
+        "heldout/wagtail.excluded.jsonl": "4080b7c0aaa8522c311fed941e8d490104731d92fcd1f10dae19e1abe9f7b5a4"
+      }
+    },
+    {
+      "name": "pretix/pretix",
+      "role": "heldout",
+      "pin": "8dcb625506a15b14844488c6c48b9198f7b8dfb3",
+      "counts": {
+        "migrations_read": 517,
+        "main": {
+          "commits": 39,
+          "cases": 67
+        },
+        "zero_code": {
+          "commits": 1,
+          "cases": 2
+        },
+        "excluded": {
+          "added_in_same_commit": 17,
+          "squashed_migration": 36,
+          "too_many_code_files": 47
+        }
+      },
+      "sha256": {
+        "heldout/pretix.cases.jsonl": "b3b0bc6187cbc3a68adff47842126d7eff3d25c728f591e7090d1f76fa82349b",
+        "heldout/pretix.excluded.jsonl": "b29d183037e3c1e6c4f2a8b580c65e2258a4a4b62249c120532cfbb16d1152a8"
+      }
+    }
+  ]
+}
