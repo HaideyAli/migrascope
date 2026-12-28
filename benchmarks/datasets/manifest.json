@@ -1,5 +1,5 @@
 {
-  "rules_version": 1,
+  "rules_version": 2,
   "parsers": {
     "sqlglot": "30.41.0",
     "tree-sitter": "0.27.0",
@@ -11,7 +11,7 @@
       "role": "dev",
       "pin": "c34b9078a0acf58b65bf3f3dd500ac9004468251",
       "counts": {
-        "migrations_read": 1077,
+        "migrations_read": 1110,
         "main": {
           "commits": 106,
           "cases": 158
@@ -22,14 +22,15 @@
         },
         "excluded": {
           "added_in_same_commit": 9,
+          "opaque_operation": 10,
           "raw_sql_only": 1,
           "south_migration": 84,
           "too_many_code_files": 6
         }
       },
       "sha256": {
-        "dev/zulip.cases.jsonl": "57ccd207b8492eb5dbafe42f47411bb0733de8ed9c9eab1476321589229399aa",
-        "dev/zulip.excluded.jsonl": "aba595af03ffb524c9b60c40ec6a959dd66439849d34a3a8c708e38b831a8c86"
+        "dev/zulip.cases.jsonl": "9ebd7a80b35d4a749e16d599b5cee425ea91278f0ec8de198468a8521f211d85",
+        "dev/zulip.excluded.jsonl": "f144d8001e17f60ed88810f0036f26ef38c3db5be943a7a574bb7d9208926890"
       }
     },
     {
@@ -37,26 +38,26 @@
       "role": "dev",
       "pin": "30e96205b5ec2045a8f298aea62f831a296eecfe",
       "counts": {
-        "migrations_read": 1663,
+        "migrations_read": 1896,
         "main": {
-          "commits": 82,
-          "cases": 190
+          "commits": 84,
+          "cases": 192
         },
         "zero_code": {
           "commits": 5,
-          "cases": 8
+          "cases": 11
         },
         "excluded": {
-          "added_in_same_commit": 79,
-          "duplicate_change": 12,
+          "added_in_same_commit": 76,
+          "duplicate_change": 17,
           "raw_sql_only": 15,
           "south_migration": 38,
-          "too_many_code_files": 136
+          "too_many_code_files": 137
         }
       },
       "sha256": {
-        "dev/saleor.cases.jsonl": "71fe41dc6f4213d8f7249b0491436c80834f66b056f099231b38cb4de14e1ea3",
-        "dev/saleor.excluded.jsonl": "de3fedd6b6374724da87e78877cba34f8f3dbc264a392164c6e2256f1212faa0"
+        "dev/saleor.cases.jsonl": "7f6cbbc80b7e49b71d8acf62d90e26e7573843b90957d8ea4823ea887963fdfd",
+        "dev/saleor.excluded.jsonl": "df4b2f0c8198ca11d5159acf39d6ca65d556b993d8e6d916c71f7a3144b84325"
       }
     },
     {
@@ -64,26 +65,27 @@
       "role": "heldout",
       "pin": "d0ccb7fe26ce1ce9397ea8c2a02857287a751dd1",
       "counts": {
-        "migrations_read": 1088,
+        "migrations_read": 1239,
         "main": {
-          "commits": 57,
-          "cases": 138
+          "commits": 60,
+          "cases": 141
         },
         "zero_code": {
           "commits": 1,
           "cases": 3
         },
         "excluded": {
-          "added_in_same_commit": 23,
+          "added_in_same_commit": 24,
           "duplicate_change": 52,
+          "opaque_operation": 33,
           "raw_sql_only": 2,
-          "squashed_migration": 51,
+          "squashed_migration": 83,
           "too_many_code_files": 67
         }
       },
       "sha256": {
-        "heldout/netbox.cases.jsonl": "680dcbcb76365ebc5a27ae212a1512e98c5dafa81a23ee9735278b91adc2f5bd",
-        "heldout/netbox.excluded.jsonl": "7dd6581d863181ea5d1e76375a448121ce892d7f1d10c50ea463cd12e7ba4c24"
+        "heldout/netbox.cases.jsonl": "7a671787df00dd42ac3981da2745c5bd7bab43b1e6d6ec461f42d82ccd07fad9",
+        "heldout/netbox.excluded.jsonl": "3fe664486ee8bd726e268f1a59ff6baa14860b123c8f751e62037f4d96718cb4"
       }
     },
     {
@@ -91,7 +93,7 @@
       "role": "heldout",
       "pin": "3578701d17427a0b19f4c676fe7019162434cf52",
       "counts": {
-        "migrations_read": 499,
+        "migrations_read": 797,
         "main": {
           "commits": 13,
           "cases": 19
@@ -101,16 +103,18 @@
           "cases": 0
         },
         "excluded": {
-          "added_in_same_commit": 9,
+          "added_in_same_commit": 8,
           "duplicate_change": 4,
+          "opaque_operation": 8,
           "south_migration": 22,
-          "test_app_migration": 35,
-          "too_many_code_files": 1
+          "squashed_migration": 1,
+          "test_app_migration": 39,
+          "too_many_code_files": 2
         }
       },
       "sha256": {
-        "heldout/wagtail.cases.jsonl": "999cfad1401ea5cbe2efed68eec2c2c217e42cf269b90bb600d5d1b175935f2d",
-        "heldout/wagtail.excluded.jsonl": "4080b7c0aaa8522c311fed941e8d490104731d92fcd1f10dae19e1abe9f7b5a4"
+        "heldout/wagtail.cases.jsonl": "7c1aae3e2a5ae3f04b4c8558774eb770294dc228629fd1be9356fc4e720534e6",
+        "heldout/wagtail.excluded.jsonl": "63f597e95be199156686f480beabcef11bbbfb3613d028a7955875b0cc79aa29"
       }
     },
     {
@@ -118,7 +122,7 @@
       "role": "heldout",
       "pin": "8dcb625506a15b14844488c6c48b9198f7b8dfb3",
       "counts": {
-        "migrations_read": 517,
+        "migrations_read": 536,
         "main": {
           "commits": 39,
           "cases": 67
@@ -129,13 +133,14 @@
         },
         "excluded": {
           "added_in_same_commit": 17,
+          "opaque_operation": 3,
           "squashed_migration": 36,
           "too_many_code_files": 47
         }
       },
       "sha256": {
-        "heldout/pretix.cases.jsonl": "b3b0bc6187cbc3a68adff47842126d7eff3d25c728f591e7090d1f76fa82349b",
-        "heldout/pretix.excluded.jsonl": "b29d183037e3c1e6c4f2a8b580c65e2258a4a4b62249c120532cfbb16d1152a8"
+        "heldout/pretix.cases.jsonl": "a29acc78e2a89edcdedd150bed72d19fedb1a74d307c2f4f7cde2e60f2bbf61c",
+        "heldout/pretix.excluded.jsonl": "63e7c98f8846ac1462a89e34d927860a0a421bd358e12813c5bef8594473e048"
       }
     }
   ]
