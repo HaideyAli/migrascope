@@ -143,6 +143,11 @@ def test_root_commit_has_no_parent(tmp_path: Path) -> None:
     assert reasons(history.mine()) == ["no_parent_commit"]
 
 
+def test_south_migration(history: History) -> None:
+    history.commit({"shop/migrations/0001_x.py": "class Migration(SchemaMigration):\n    pass\n"})
+    assert reasons(history.mine()) == ["south_migration"]
+
+
 def test_raw_sql_only(history: History) -> None:
     history.migrate("RunSQL('ALTER TABLE t DROP COLUMN a')")
     assert reasons(history.mine()) == ["raw_sql_only"]

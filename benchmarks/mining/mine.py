@@ -8,10 +8,14 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from benchmarks.mining.clone import Repo
+from benchmarks.mining.clone import Repo, ensure_clone
 from benchmarks.mining.history import changed_files, commits_adding_migrations, read_files
 from benchmarks.mining.rules import MAX_CODE_FILES, Candidate, candidates, is_code_file
 from migrascope.migrations.django import parse_django
+
+
+class MiningError(Exception):
+    pass
 
 
 @dataclass(slots=True)
@@ -86,3 +90,13 @@ def _apply_history_rules(candidate: Candidate, seen: set[object], code_files: in
     if code_files > MAX_CODE_FILES:
         return replace(candidate, reason="too_many_code_files")
     return candidate
+
+
+def clone_and_mine(repo: Repo, clones: Path) -> MinedRepo:
+    try:
+        return mine(repo, ensure_clone(repo, clones))
+    except Exception as error:
+        if repo.role == "heldout":
+            # A message or traceback could quote held-out code.
+            raise MiningError(f"{repo.name}: {type(error).__name__}") from None
+        raise

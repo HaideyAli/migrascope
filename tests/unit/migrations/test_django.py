@@ -290,6 +290,12 @@ class Migration(migrations.Migration):
     assert "syntax error" in result.unresolved[0].reason
 
 
+def test_south_migration_is_unresolved() -> None:
+    source = b"class Migration(SchemaMigration):\n    def forwards(self, orm): pass\n"
+    result = parse_django(source, PATH)
+    assert [u.operation for u in result.unresolved] == ["South"]
+
+
 def test_squashed_migration_is_flagged() -> None:
     body = "replaces = [('shop', '0001_initial')]"
     assert parse("", body=body).squashed

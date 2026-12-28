@@ -63,6 +63,7 @@ Every excluded candidate is recorded with the first matching reason.
 | `squashed_migration` | The file has a non-empty `replaces`. It repeats changes already counted. |
 | `test_app_migration` | The migration belongs to a test application. |
 | `no_parent_commit` | There is no earlier version of the code to analyze. |
+| `south_migration` | The file uses South, the tool that preceded Django 1.7 migrations. Counted per file, whether or not it is destructive. |
 | `raw_sql_only` | The only destructive changes are in raw SQL. |
 | `unresolved_operation` | A destructive operation has computed arguments, so the target is unknown. |
 | `added_in_same_commit` | The model or field is also created in the same commit, or another field is renamed to its name. It either did not exist at the parent commit or still exists afterwards. |

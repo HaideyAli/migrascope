@@ -56,6 +56,9 @@ _IGNORED = {
     "TrigramExtension",
     "UnaccentExtension",
 }
+# South was the migration tool before Django 1.7. Its files use the same directory and class name.
+SOUTH = "South"
+_SOUTH_BASES = ("SchemaMigration", "DataMigration")
 _AUTO_FIELDS = {"AutoField", "BigAutoField", "SmallAutoField"}
 _RELATIONS = {"ForeignKey", "OneToOneField", "ParentalKey"}
 _MANY_TO_MANY = {"ManyToManyField", "ParentalManyToManyField", "TaggableManager"}
@@ -81,6 +84,17 @@ def parse_django(source: bytes, path: str, *, app_label: str | None = None) -> P
     if migration is None:
         result.unresolved.append(
             Unresolved(location=Location(path, 1), reason="no Migration class found")
+        )
+        return result
+
+    bases = migration.child_by_field_name("superclasses")
+    if bases is not None and any(name in text(bases) for name in _SOUTH_BASES):
+        result.unresolved.append(
+            Unresolved(
+                location=Location(path, line(migration)),
+                reason="South migrations are not supported",
+                operation=SOUTH,
+            )
         )
         return result
 

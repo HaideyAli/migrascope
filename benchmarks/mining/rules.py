@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from migrascope.core.types import Operation, ParsedMigration, SchemaChange, Scope
+from migrascope.migrations.django import SOUTH
 
 MAX_CODE_FILES = 15
 
@@ -97,6 +98,11 @@ def candidates(
                 path, app, u.operation or "", u.location.line, "unresolved_operation", file_reason
             )
             for u in unresolved
+        )
+        found.extend(
+            _excluded(path, app, SOUTH, u.location.line, "south_migration", file_reason)
+            for u in parsed.unresolved
+            if u.operation == SOUTH
         )
         raw = [c for c in parsed.changes if c.model is None and c.operation in DESTRUCTIVE]
         if raw and not changes and not unresolved:

@@ -8,24 +8,10 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from benchmarks.mining import manifest
-from benchmarks.mining.clone import Repo, ensure_clone, load_repos
-from benchmarks.mining.mine import MinedRepo, mine
+from benchmarks.mining.clone import load_repos
+from benchmarks.mining.mine import MinedRepo, clone_and_mine
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-class MiningError(Exception):
-    pass
-
-
-def _mine_one(repo: Repo, clones: Path) -> MinedRepo:
-    try:
-        return mine(repo, ensure_clone(repo, clones))
-    except Exception as error:
-        if repo.role == "heldout":
-            # A message or traceback could quote held-out code.
-            raise MiningError(f"{repo.name}: {type(error).__name__}") from None
-        raise
 
 
 def main() -> int:
@@ -38,7 +24,7 @@ def main() -> int:
 
     repos = [r for r in load_repos() if options.role in (None, r.role)]
     with ProcessPoolExecutor(max_workers=3) as pool:
-        mined = list(pool.map(_mine_one, repos, [options.clones] * len(repos)))
+        mined = list(pool.map(clone_and_mine, repos, [options.clones] * len(repos)))
     for result in mined:
         _print_counts(result)
     if options.role is not None:
