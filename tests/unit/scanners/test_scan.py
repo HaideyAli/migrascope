@@ -1,0 +1,44 @@
+from migrascope.core.types import Confidence
+from migrascope.scanners import scan
+from migrascope.scanners.scan import scan_project
+from migrascope.schema.registry import Registry
+
+FILES = {
+    "shop/__init__.py": b"",
+    "shop/models.py": b"from django.db import models\nclass Item(models.Model):\n"
+    b"    name = models.TextField()\n",
+    "shop/migrations/0001_initial.py": b"class Migration(migrations.Migration):\n"
+    b"    operations = [migrations.CreateModel('Item', fields=[('name', models.TextField())])]\n",
+    "shop/views.py": b"from shop.models import Item\nItem.objects.filter(name='x')\n",
+    "report.sql": b"SELECT name FROM shop_item;\n",
+    "README.md": b"name",
+}
+
+
+def test_every_source_file_is_scanned_and_migrations_are_not() -> None:
+    result = scan_project(FILES, Registry(FILES).snapshot().database)
+    named = {(r.location.file, r.table) for r in result.references if r.column == "name"}
+    assert named == {
+        ("report.sql", "shop_item"),
+        ("shop/models.py", "shop_item"),
+        ("shop/views.py", "shop_item"),
+    }
+    assert {r.confidence for r in result.references} == {Confidence.HIGH}
+
+
+def test_scanning_some_paths_still_uses_the_whole_project() -> None:
+    result = scan_project(FILES, Registry(FILES).snapshot().database, ["shop/views.py"])
+    assert {r.location.file for r in result.references} == {"shop/views.py"}
+    assert "name" in {r.column for r in result.references}
+
+
+def test_a_file_that_breaks_the_scanner_is_reported(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def broken(*_: object) -> None:
+        raise KeyError("x")
+
+    monkeypatch.setattr(scan, "scan_sql", broken)
+    result = scan_project(FILES, Registry(FILES).snapshot().database)
+    assert [(u.location.file, u.reason) for u in result.unresolved] == [
+        ("report.sql", "internal error, file not analyzed: KeyError")
+    ]
+    assert result.references

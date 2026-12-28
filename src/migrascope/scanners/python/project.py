@@ -73,6 +73,7 @@ class Project:
             if path.endswith(".py"):
                 self._paths.setdefault(self.module_name(path), path)
         self._modules: dict[str, Module] = {}
+        self._class_members: dict[tuple[str, int], dict[str, Node]] = {}
 
     def module_name(self, path: str) -> str:
         """Dotted name as code would import it: from the outermost package directory down."""
@@ -115,16 +116,20 @@ class Project:
         if symbol.node is None:
             target = self.module_named(symbol.name)
             if target is None:
-                if any(path.startswith(f"{symbol.name}.") for path in self._paths):
-                    # A package directory without __init__.py.
-                    return Symbol(f"{symbol.name}.{name}")
                 return Symbol(f"{symbol.name}.{name}")
             return self._member(target, name, set()) or self._submodule(target, name)
         if symbol.is_class and symbol.module is not None:
-            member = class_members(symbol.node).get(name)
+            member = self.members(symbol).get(name)
             if member is not None:
                 return Symbol(f"{symbol.name}.{name}", symbol.module, member)
         return None
+
+    def members(self, symbol: Symbol) -> dict[str, Node]:
+        """``class_members`` of a project class, read once."""
+        assert symbol.node is not None
+        if symbol.key not in self._class_members:
+            self._class_members[symbol.key] = class_members(symbol.node)
+        return self._class_members[symbol.key]
 
     def _submodule(self, module: Module, name: str) -> Symbol | None:
         dotted = f"{module.name}.{name}"

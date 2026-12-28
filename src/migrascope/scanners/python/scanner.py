@@ -11,9 +11,10 @@ return values. Anything else becomes a LOW confidence reference or an Unresolved
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from pathlib import PurePosixPath
 
 from tree_sitter import Node
 
@@ -167,7 +168,11 @@ _COPIES = {
     "copy",
 }
 _BUILTINS = {"int", "str", "bool", "float", "bytes", "dict", "list", "set", "tuple", "None"}
-_DEPTH = 4
+_DEPTH = 12
+_FIXTURE = re.compile(
+    rb"^@(?:pytest\.|pytest_asyncio\.)?fixture\b[^\n]*\n(?:[^\n]*\n){0,8}?(?:async )?def (\w+)\(",
+    re.MULTILINE,
+)
 
 
 @dataclass(slots=True)
@@ -183,9 +188,11 @@ class PythonScanner:
         self.project = project
         self.index = index
         self.database = database
-        self._returns: dict[tuple[tuple[str, int], str], Types] = {}
-        self._members: dict[tuple[tuple[str, int], str], Types] = {}
+        self._answers: dict[object, Types] = {}
+        self._partial: dict[object, tuple[Types, frozenset[object]]] = {}
         self._running: set[object] = set()
+        self._cuts: set[object] = set()
+        self._fixtures: dict[str, list[str]] | None = None
         self._hints: dict[str, ModelKey | None] = {}
         self._admin: dict[str, dict[str, Types]] = {}
         self._snake: dict[str, set[ModelKey]] = {}
@@ -212,42 +219,89 @@ class PythonScanner:
                 return (Many((guess,)),) if plural else (guess,)
         return UNKNOWN
 
+    def remember(self, key: object, depth: int, compute: Callable[[], Types]) -> Types:
+        """Answer ``key`` once, stopping at recursion.
+
+        An answer that was cut short because something it needs is still being worked out is
+        only valid inside the current question. Keeping it would make the result for one file
+        depend on which files were scanned before it.
+        """
+        if key in self._answers:
+            return self._answers[key]
+        if key in self._partial:
+            result, cuts = self._partial[key]
+            self._cuts |= cuts
+            return result
+        if key in self._running or depth > _DEPTH:
+            self._cuts.add(key if key in self._running else None)
+            return UNKNOWN
+        outer, self._cuts = self._cuts, set()
+        self._running.add(key)
+        try:
+            result = compute()
+        finally:
+            self._running.discard(key)
+        self._cuts.discard(key)
+        if self._cuts and self._running:
+            self._partial[key] = result, frozenset(self._cuts)
+        else:
+            self._answers[key] = result
+        if self._running:
+            self._cuts |= outer
+        else:
+            self._partial.clear()
+            self._cuts = set()
+        return result
+
     def returns(self, symbol: Symbol, owner: Type | None, depth: int) -> Types:
         """What calling a project function gives back."""
+        key = ("returns", symbol.key, repr(_identity(owner)))
+        return self.remember(key, depth, lambda: self._find_returns(symbol, owner, depth))
+
+    def _find_returns(self, symbol: Symbol, owner: Type | None, depth: int) -> Types:
         assert symbol.module is not None and symbol.node is not None
-        key = (symbol.key, repr(_identity(owner)))
-        if key in self._returns:
-            return self._returns[key]
-        if key in self._running or depth > _DEPTH:
-            return UNKNOWN
-        self._running.add(key)
         visitor = _Visitor(self, symbol.module, silent=True, depth=depth + 1)
         annotation = symbol.node.child_by_field_name("return_type")
         result = visitor.annotation(annotation) if annotation is not None else UNKNOWN
         if not result and (annotation is None or owner is not None):
             result = visitor.run_function(symbol.node, owner)
-        self._running.discard(key)
-        self._returns[key] = result
         return result
+
+    def fixture(self, name: str, module: Module, depth: int) -> Types:
+        """What pytest passes to a test argument called ``name``."""
+        if self._fixtures is None:
+            self._fixtures = {}
+            for path, source in sorted(self.project.files.items()):
+                if path.endswith(".py") and b"fixture" in source:
+                    for found in _FIXTURE.finditer(source):
+                        self._fixtures.setdefault(found[1].decode(), []).append(path)
+        paths = self._fixtures.get(name, [])
+        folder = PurePosixPath(module.path).parent
+        near = [module.path, *(str(f / "conftest.py") for f in (folder, *folder.parents))]
+        shared = [p for p in paths if not PurePosixPath(p).name.startswith("test")]
+        chosen = next((p for p in near if p in paths), shared[0] if len(shared) == 1 else None)
+        if chosen is None:
+            return UNKNOWN
+        source_module = self.project.module(chosen)
+        node = source_module.definitions.get(name)
+        if node is None or node.type != "function_definition":
+            return UNKNOWN
+        result = self.returns(
+            Symbol(f"{source_module.name}.{name}", source_module, node), None, depth
+        )
+        # A fixture hands over what it yields, not the generator.
+        return stored(items(result)) if any(n.type == "yield" for n in walk(node)) else result
 
     def member(self, symbol: Symbol, name: str, depth: int) -> Types:
         """An attribute of an instance of a project class."""
-        key = (symbol.key, name)
-        if key in self._members:
-            return self._members[key]
-        if key in self._running or depth > _DEPTH:
-            return UNKNOWN
-        self._running.add(key)
-        result = self._find_member(symbol, name, depth)
-        self._running.discard(key)
-        self._members[key] = result
-        return result
+        key = ("member", symbol.key, name)
+        return self.remember(key, depth, lambda: self._find_member(symbol, name, depth))
 
     def _find_member(self, symbol: Symbol, name: str, depth: int) -> Types:
         for current in self.index._chain(symbol)[0]:
             assert current.module is not None and current.node is not None
             visitor = _Visitor(self, current.module, silent=True, depth=depth + 1)
-            node = class_members(current.node).get(name)
+            node = self.project.members(current).get(name)
             if node is not None and node.type == "function_definition":
                 found = Symbol(f"{current.name}.{name}", current.module, node)
                 if _is_property(node):
@@ -255,7 +309,7 @@ class PythonScanner:
                 return (Bound(found, Object(symbol)),)
             if node is not None:
                 return visitor.assigned(node)
-            start = class_members(current.node).get("__init__")
+            start = self.project.members(current).get("__init__")
             if start is None or start.type != "function_definition":
                 continue
             result = visitor.instance_attribute(start, name, Object(symbol))
@@ -369,6 +423,9 @@ class _Visitor:
     ) -> None:
         if self.silent:
             return
+        if item is None and model.abstract:
+            # An abstract model has no table, and its children do not depend on each other.
+            return
         if item is not None and item.parts:
             for part in item.parts:
                 found = self.index.field(model.key, part)
@@ -442,14 +499,11 @@ class _Visitor:
 
     def _module_value(self, symbol: Symbol) -> Types:
         assert symbol.module is not None and symbol.node is not None
-        key = (symbol.key, "")
-        cache = self.scanner._members
-        if key not in cache and key not in self.scanner._running and self.depth <= _DEPTH:
-            self.scanner._running.add(key)
-            visitor = _Visitor(self.scanner, symbol.module, silent=True, depth=self.depth + 1)
-            cache[key] = visitor.assigned(symbol.node)
-            self.scanner._running.discard(key)
-        return cache.get(key, UNKNOWN)
+        visitor = _Visitor(self.scanner, symbol.module, silent=True, depth=self.depth + 1)
+        node = symbol.node
+        return self.scanner.remember(
+            ("value", symbol.key), self.depth, lambda: visitor.assigned(node)
+        )
 
     # Statements
 
@@ -513,6 +567,9 @@ class _Visitor:
             self.block(body)
         self.symbols.pop()
         self.scopes, self.returned, self.branch, self.context = saved
+        if name is not None and _is_nested(node):
+            symbol = Symbol(".".join([*self.symbols, text(name)]), self.module, node)
+            self.scopes[-1][text(name)] = (Named(symbol),)
         return UNKNOWN
 
     def _enter_function(self, node: Node, owner: Types, *, push: bool = True) -> None:
@@ -541,7 +598,9 @@ class _Visitor:
                 if name in ("obj", "root", "instance", "_root") and subject:
                     types = tuple(Instance(t.model) for t in subject if isinstance(t, ModelClass))
                 else:
-                    types = self.scanner.hint(name)
+                    if _gets_fixtures(node, name_node):
+                        types = self.scanner.fixture(name, self.module, self.depth)
+                    types = types or self.scanner.hint(name)
             scope[name] = types
 
     def _class(self, node: Node) -> Types:
@@ -1691,6 +1750,26 @@ def _how(owner: Instance, what: str) -> str:
         Certainty.EXACT: "of the model",
     }
     return f"{what} {source[owner.certainty]}"
+
+
+def _is_nested(node: Node) -> bool:
+    """Whether a function is defined inside another function, rather than a class or module."""
+    parent = node.parent
+    while parent is not None and parent.type not in ("function_definition", "class_definition"):
+        parent = parent.parent
+    return parent is not None and parent.type == "function_definition"
+
+
+def _gets_fixtures(node: Node, parameter: Node) -> bool:
+    if parameter.parent is not None and parameter.parent.type == "default_parameter":
+        return False
+    name = node.child_by_field_name("name")
+    if name is not None and text(name).startswith("test"):
+        return True
+    parent = node.parent
+    return parent is not None and any(
+        child.type == "decorator" and "fixture" in text(child) for child in parent.named_children
+    )
 
 
 def _is_property(node: Node) -> bool:

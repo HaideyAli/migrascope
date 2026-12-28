@@ -532,3 +532,78 @@ def test_recursive_functions_do_not_hang() -> None:
 def test_syntax_error_does_not_hide_the_rest() -> None:
     code = "from shop.models import Order\nprint 'x'\nOrder.objects.filter(total=1)\ndef broken(:\n"
     assert "total" in {r.field for r in scan(code).references}
+
+
+def scan_all(files: dict[str, str], order: list[str]) -> dict[str, FileScan]:
+    base = {"shop/__init__.py": "", "shop/models.py": MODELS, "shop/managers.py": MANAGERS}
+    project = Project({name: source.encode() for name, source in {**base, **files}.items()})
+    scanner = PythonScanner(project, ModelIndex(project), Database())
+    return {path: scanner.scan(path) for path in order}
+
+
+FIXTURES = """
+import pytest
+from shop.models import Customer, Order
+
+@pytest.fixture
+def buyer():
+    return Customer.objects.create(name="x")
+
+@pytest.fixture(scope="module")
+def open_thing():
+    yield Order.objects.get()
+
+@pytest.fixture
+def make_thing(buyer):
+    def make(total=1):
+        thing = Order.objects.create(total=total)
+        return thing
+    return make
+
+@pytest.fixture
+def thing(make_thing):
+    return make_thing()
+"""
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("def test_a(buyer):\n    buyer.email\n", ("shop_customer", "email")),
+        ("def test_a(open_thing):\n    open_thing.total\n", ("shop_order", "total")),
+        ("def test_a(thing):\n    thing.total\n", ("shop_order", "total")),
+        ("def test_a(make_thing):\n    make_thing().total\n", ("shop_order", "total")),
+    ],
+)
+def test_pytest_fixtures_give_arguments_a_type(code: str, expected: tuple[str, str]) -> None:
+    files = {"tests/conftest.py": FIXTURES, "tests/a/test_x.py": code}
+    found = scan_all(files, ["tests/a/test_x.py"])["tests/a/test_x.py"].references
+    assert [(r.table, r.column, r.confidence) for r in found] == [(*expected, Confidence.MEDIUM)]
+
+
+def test_fixtures_only_apply_to_tests_and_the_nearest_one_wins() -> None:
+    near = "import pytest\n@pytest.fixture\ndef buyer():\n    return object()\n"
+    files = {
+        "tests/conftest.py": FIXTURES,
+        "tests/a/conftest.py": near,
+        "tests/a/test_x.py": "def test_a(buyer):\n    buyer.email\n",
+        "tests/b/helpers.py": "def helper(buyer):\n    buyer.email\n",
+    }
+    paths = ["tests/a/test_x.py", "tests/b/helpers.py"]
+    for result in scan_all(files, paths).values():
+        assert {r.confidence for r in result.references} == {Confidence.LOW}
+
+
+def test_result_does_not_depend_on_scan_order() -> None:
+    files = {
+        "lib.py": "from shop.models import Order\ndef a(n):\n    if n: return b(n)\n"
+        "    return Order.objects.get()\ndef b(n):\n    return a(n)\n",
+        "x.py": "from lib import a\na(1).total\n",
+        "y.py": "from lib import b\nb(1).total\n",
+    }
+    assert scan_all(files, ["x.py", "y.py"]) == scan_all(files, ["y.py", "x.py"])
+
+
+def test_naming_an_abstract_model_uses_no_table() -> None:
+    result = scan("from shop.models import Stamped\ndef f(x: Stamped):\n    return x.created\n")
+    assert {(r.table, r.column) for r in result.references} == {("shop_order", "created")}
