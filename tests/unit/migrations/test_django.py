@@ -1,0 +1,307 @@
+import textwrap
+
+import pytest
+
+from migrascope.core.types import Operation as Op
+from migrascope.core.types import ParsedMigration, SchemaChange, Scope
+from migrascope.migrations.django import parse_django
+
+PATH = "src/shop/migrations/0002_x.py"
+
+
+def parse(operations: str, *, before: str = "", body: str = "") -> ParsedMigration:
+    source = (
+        "from django.db import migrations, models\n"
+        f"{textwrap.dedent(before)}\n"
+        "class Migration(migrations.Migration):\n"
+        f"{textwrap.indent(textwrap.dedent(body), '    ')}\n"
+        f"    operations = [{operations}]\n"
+    )
+    return parse_django(source.encode(), PATH)
+
+
+def only(operations: str, **context: str) -> SchemaChange:
+    result = parse(operations, **context)
+    assert not result.unresolved
+    assert len(result.changes) == 1
+    return result.changes[0]
+
+
+CREATE = (
+    "migrations.CreateModel(name='Order', fields=["
+    "('id', models.AutoField(primary_key=True)),"
+    "('email', models.EmailField(db_column='mail')),"
+    "('buyer', models.ForeignKey('shop.Customer', models.CASCADE)),"
+    "('tags', models.ManyToManyField('shop.Tag'))], options={OPTIONS}),"
+)
+PLAIN = CREATE.replace("OPTIONS", "")
+NAMED = CREATE.replace("OPTIONS", "'db_table': 'orders'")
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "migrations.RenameField('customer', 'email', 'mail')",
+        "migrations.RenameField(model_name='customer', old_name='email', new_name='mail')",
+        "RenameField('customer', new_name='mail', old_name='email')",
+        "m.RenameField(model_name='customer', old_name='em' 'ail', new_name=u'mail',)",
+    ],
+)
+def test_rename_field_call_styles(operation: str) -> None:
+    change = only(operation)
+    assert change.operation is Op.RENAME_COLUMN
+    assert change.scope is Scope.BOTH
+    assert (change.model, change.field, change.new_field) == ("customer", "email", "mail")
+    assert (change.table, change.column, change.new_column) == ("shop_customer", "email", "mail")
+    assert change.assumed == ("table", "column", "new_column")
+
+
+def test_remove_field_marks_names_as_assumed() -> None:
+    change = only("migrations.RemoveField(model_name='customer', name='email')")
+    assert (change.operation, change.column) == (Op.DROP_COLUMN, "email")
+    assert change.assumed == ("table", "column")
+
+
+def test_delete_model() -> None:
+    change = only("migrations.DeleteModel('Customer')")
+    assert (change.operation, change.table) == (Op.DROP_TABLE, "shop_customer")
+
+
+def test_rename_model() -> None:
+    change = only("migrations.RenameModel('Customer', 'Buyer')")
+    assert (change.operation, change.table, change.new_table) == (
+        Op.RENAME_TABLE,
+        "shop_customer",
+        "shop_buyer",
+    )
+    assert change.assumed == ("table", "new_table")
+
+
+def test_rename_model_with_db_table_leaves_database_alone() -> None:
+    change = only(NAMED + "migrations.RenameModel('Order', 'Sale')")
+    assert change.scope is Scope.STATE
+    assert (change.table, change.new_table) == ("orders", "orders")
+
+
+def test_rename_model_carries_known_table_forward() -> None:
+    result = parse(
+        NAMED + "migrations.RenameModel('Order', 'Sale'), migrations.DeleteModel('Sale')"
+    )
+    assert result.changes[1].table == "orders"
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"), [("'clients'", "clients"), ("None", "shop_customer")]
+)
+def test_alter_model_table(table: str, expected: str) -> None:
+    change = only(f"migrations.AlterModelTable('customer', {table})")
+    assert (change.operation, change.new_table) == (Op.RENAME_TABLE, expected)
+
+
+def test_db_table_from_same_file_is_not_assumed() -> None:
+    change = only(NAMED + "migrations.RemoveField('order', 'email')")
+    assert (change.table, change.column, change.assumed) == ("orders", "mail", ())
+
+
+def test_rename_field_with_db_column_leaves_database_alone() -> None:
+    change = only(PLAIN + "migrations.RenameField('order', 'email', 'contact')")
+    assert change.scope is Scope.STATE
+    assert (change.column, change.new_column) == ("mail", "mail")
+
+
+def test_known_foreign_key_uses_id_column() -> None:
+    change = only(PLAIN + "migrations.RenameField('order', 'buyer', 'client')")
+    assert (change.column, change.new_column) == ("buyer_id", "client_id")
+
+
+@pytest.mark.parametrize(
+    ("definition", "operation"),
+    [
+        ("models.TextField(null=True)", Op.ADD_OPTIONAL_COLUMN),
+        ("models.TextField(db_default='')", Op.ADD_OPTIONAL_COLUMN),
+        ("models.BigAutoField(primary_key=True)", Op.ADD_OPTIONAL_COLUMN),
+        ("models.TextField()", Op.ADD_REQUIRED_COLUMN),
+        ("models.TextField(null=False)", Op.ADD_REQUIRED_COLUMN),
+        ("models.TextField(default='')", Op.ADD_REQUIRED_COLUMN),
+    ],
+)
+def test_add_field(definition: str, operation: Op) -> None:
+    assert only(f"migrations.AddField('customer', 'note', {definition})").operation is operation
+
+
+@pytest.mark.parametrize(
+    ("definition", "column", "type_name"),
+    [
+        ("models.CharField(max_length=20, null=True)", "x", "CharField(max_length=20)"),
+        ("models.ForeignKey('a.B', models.CASCADE, null=True)", "x_id", "ForeignKey"),
+        ("models.IntegerField(db_column='y', null=True)", "y", "IntegerField"),
+    ],
+)
+def test_add_field_column_and_type(definition: str, column: str, type_name: str) -> None:
+    change = only(f"migrations.AddField('customer', 'x', {definition})")
+    assert (change.column, change.new_type) == (column, type_name)
+
+
+def test_add_many_to_many_adds_no_column() -> None:
+    result = parse("migrations.AddField('customer', 'tags', models.ManyToManyField('shop.Tag'))")
+    assert result.changes == []
+    assert [i.operation for i in result.ignored] == ["AddField"]
+
+
+def test_alter_field_reports_what_it_cannot_know() -> None:
+    result = parse("migrations.AlterField('customer', 'age', models.BigIntegerField())")
+    assert [(c.operation, c.unknown) for c in result.changes] == [
+        (Op.CHANGE_TYPE, ("old_type",)),
+        (Op.SET_NOT_NULL, ("old_nullability",)),
+    ]
+
+
+def test_alter_field_with_known_type() -> None:
+    result = parse(
+        "migrations.AddField('customer', 'age', models.IntegerField(null=True)),"
+        "migrations.AlterField('customer', 'age', models.BigIntegerField(null=True))"
+    )
+    change = result.changes[1]
+    assert (change.operation, change.old_type, change.new_type, change.unknown) == (
+        Op.CHANGE_TYPE,
+        "IntegerField",
+        "BigIntegerField",
+        (),
+    )
+
+
+def test_run_sql_reports_lines_in_the_python_file() -> None:
+    result = parse('migrations.RunSQL("""\nALTER TABLE t\n  DROP COLUMN a;\n""", reverse_sql="")')
+    change = result.changes[0]
+    assert (change.operation, change.scope) == (Op.DROP_COLUMN, Scope.DATABASE)
+    assert change.location.line == 7
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "migrations.RunSQL('DROP TABLE t')",
+        "migrations.RunSQL(sql='DROP ' 'TABLE t')",
+        "migrations.RunSQL('DROP ' + 'TABLE t')",
+        "migrations.RunSQL(['DROP TABLE t'])",
+        "migrations.RunSQL([('DROP TABLE t', None)])",
+        "migrations.RunSQL(DROP)",
+    ],
+)
+def test_run_sql_string_forms(operation: str) -> None:
+    change = only(operation, before="DROP = 'DROP TABLE t'")
+    assert (change.operation, change.table) == (Op.DROP_TABLE, "t")
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "migrations.RunSQL(f'DROP TABLE {name}')",
+        "migrations.RunSQL('DROP TABLE %s' % name)",
+        "migrations.RunSQL(TWICE)",
+        "migrations.RunPython(forwards)",
+        "SafeRemoveField('customer', 'email')",
+        "migrations.RemoveField('customer', name)",
+        "migrations.RemoveField(**options)",
+        "make_operation()",
+        "LocalOperation()",
+        "migrations.AddField('customer', 'x', make_field)",
+    ],
+)
+def test_dynamic_operation_is_unresolved(operation: str) -> None:
+    result = parse(
+        operation,
+        before="""
+        TWICE = 'DROP TABLE a'
+        TWICE = 'DROP TABLE b'
+        class LocalOperation(migrations.RemoveField): pass
+        """,
+    )
+    assert result.changes == []
+    assert len(result.unresolved) == 1
+
+
+def test_run_sql_noop_is_ignored() -> None:
+    result = parse("migrations.RunSQL(migrations.RunSQL.noop, 'DROP TABLE t')")
+    assert (result.changes, result.unresolved) == ([], [])
+
+
+def test_run_sql_state_operations() -> None:
+    result = parse(
+        "migrations.RunSQL('ALTER TABLE t DROP COLUMN a',"
+        " state_operations=[migrations.RemoveField('t', 'a')])"
+    )
+    assert [c.scope for c in result.changes] == [Scope.DATABASE, Scope.STATE]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        "database_operations=[migrations.DeleteModel('A')],"
+        " state_operations=[migrations.DeleteModel('B')]",
+        "[migrations.DeleteModel('A')], [migrations.DeleteModel('B')]",
+    ],
+)
+def test_separate_database_and_state_keeps_halves_apart(arguments: str) -> None:
+    result = parse(f"migrations.SeparateDatabaseAndState({arguments})")
+    assert [(c.model, c.scope) for c in result.changes] == [
+        ("A", Scope.DATABASE),
+        ("B", Scope.STATE),
+    ]
+
+
+def test_operations_through_names_splats_and_addition() -> None:
+    source = b"""
+FIRST = [migrations.DeleteModel("A")]
+class Migration(migrations.Migration):
+    state = [migrations.DeleteModel("B")]
+    operations = FIRST + [*state, migrations.DeleteModel("C")]
+"""
+    assert [c.model for c in parse_django(source, PATH).changes] == ["A", "B", "C"]
+
+
+def test_computed_operations_list_is_unresolved() -> None:
+    source = b"class Migration(migrations.Migration):\n    operations = build()\n"
+    assert parse_django(source, PATH).unresolved[0].reason == "operations list is computed"
+
+
+def test_conditional_operations_are_unresolved() -> None:
+    source = b"""
+class Migration(migrations.Migration):
+    operations = []
+    if settings.X:
+        operations += [migrations.DeleteModel("A")]
+"""
+    assert len(parse_django(source, PATH).unresolved) == 1
+
+
+def test_missing_migration_class_is_unresolved() -> None:
+    assert len(parse_django(b"x = 1\n", PATH).unresolved) == 1
+
+
+def test_syntax_error_is_reported_and_the_rest_still_read() -> None:
+    source = b"""print 'python 2'
+class Migration(migrations.Migration):
+    operations = [migrations.DeleteModel("A")]
+"""
+    broken = source + b"\ndef broken(:\n"
+    result = parse_django(broken, PATH)
+    assert [c.model for c in result.changes] == ["A"]
+    assert "syntax error" in result.unresolved[0].reason
+
+
+def test_squashed_migration_is_flagged() -> None:
+    body = "replaces = [('shop', '0001_initial')]"
+    assert parse("", body=body).squashed
+    assert not parse("").squashed
+
+
+def test_app_label_can_be_overridden() -> None:
+    source = b"class Migration(M):\n    operations = [migrations.DeleteModel('A')]\n"
+    assert parse_django(source, PATH, app_label="store").changes[0].table == "store_a"
+
+
+def test_harmless_operations_are_listed_as_ignored() -> None:
+    result = parse("migrations.AlterModelOptions(name='customer', options={})")
+    assert (result.changes, result.unresolved) == ([], [])
+    assert [i.operation for i in result.ignored] == ["AlterModelOptions"]
