@@ -114,6 +114,25 @@ A second person labels ten of the same cases without seeing the first person's a
 - **Confidence intervals** are 95% bootstrap intervals from 2,000 resamples of commits.
 - The candidate pool depends on text matches, so V0 has a recall close to 100% by construction. The fair comparison is the number of false positives at similar recall.
 
+## Reported-bug study
+
+A separate question from precision and recall: would the tool have caught bugs that developers later had to fix? A bug qualifies if all of these hold.
+
+- A commit added a migration that removes or renames a field or model, and left code behind that still used the old name.
+- A later commit fixed that code because of the old name, as its message or change shows.
+- The leftover lines are still there, word for word, in the commit that added the migration. This rules out people who only forgot to run their migrations.
+- The project is not one of the benchmark repositories.
+- The commit that added the migration has a parent. If the whole project arrived in one first commit, there was no change to check.
+- At least one leftover line is application code. Only lines that use the old name on the right model are listed. Comments, tests and other fields with the same name are left out.
+
+Bugs are found through GitHub's commit search, for error messages such as `Cannot resolve keyword` and `UndefinedColumn` and phrases such as "removed field". The history is then checked with text matching only, without Migrascope, so the tool has no influence on which bugs are chosen. The list is committed, with a hash, before the tool runs on any of them, and a person confirms each bug.
+
+The list has 17 bugs from 16 projects, with SHA-256 `43a2f3f78edb6c3e843a82c1db1977ca9c58979caddaabd75dd281ec6e037dcd`.
+
+The tool runs as it would have on the pull request: `diff` from the parent to the commit that added the migration. A bug is caught if at least one of its leftover lines is reported as breaking. Lines that only need review are counted separately. The first run is the published result, and later fixes do not change it.
+
+Most of the projects are small, and many of the bugs were fixed within a day. This is a sample of bugs that people described in a searchable way. It leaves out bugs nobody wrote about, so it is not an estimate of how often such bugs happen.
+
 ## Known limits
 
 - Five open-source Django projects do not represent all Django code.
