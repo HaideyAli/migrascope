@@ -3,14 +3,25 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
-from itertools import islice
 from pathlib import Path
 from typing import Any
 
 from benchmarks.mining.clone import Repo, ensure_clone
-from benchmarks.mining.history import changed_files, commits_adding_migrations, read_files
-from benchmarks.mining.rules import MAX_CODE_FILES, Candidate, candidates, is_code_file
+from benchmarks.mining.history import (
+    Commit,
+    changed_files,
+    commits_adding_migrations,
+    read_files,
+)
+from benchmarks.mining.rules import (
+    MAX_CODE_FILES,
+    Candidate,
+    candidates,
+    is_code_file,
+    without_repeats,
+)
 from migrascope.migrations.django import parse_django
 
 
@@ -41,24 +52,31 @@ class MinedRepo:
         }
 
 
+def _versions(commit: Commit) -> Iterator[tuple[str, str]]:
+    for migration in commit.migrations:
+        yield commit.sha, migration.path
+        if migration.replaces is not None:
+            assert commit.parent is not None
+            yield commit.parent, migration.replaces
+
+
 def mine(repo: Repo, git_dir: Path) -> MinedRepo:
     commits = list(commits_adding_migrations(git_dir, repo.pin))
-    contents = read_files(git_dir, ((c.sha, path) for c in commits for path in c.added_migrations))
+    wanted = [pair for commit in commits for pair in _versions(commit)]
+    contents = read_files(git_dir, wanted)
     found = []
     for commit in commits:
-        files = [
-            (path, parse_django(source, path))
-            for path, source in zip(
-                commit.added_migrations,
-                islice(contents, len(commit.added_migrations)),
-                strict=True,
-            )
-        ]
+        files = []
+        for migration in commit.migrations:
+            parsed = parse_django(next(contents), migration.path)
+            if migration.replaces is not None:
+                parsed = without_repeats(parsed, parse_django(next(contents), migration.replaces))
+            files.append((migration.path, parsed))
         if group := candidates(files, has_parent=commit.parent is not None):
             found.append((commit, group))
 
     changes = changed_files(git_dir, (commit.sha for commit, _ in found))
-    result = MinedRepo(repo, [], [], sum(len(c.added_migrations) for c in commits))
+    result = MinedRepo(repo, [], [], sum(len(c.migrations) for c in commits))
     seen: set[object] = set()
     for commit, group in found:
         code_files = sum(is_code_file(path) for path in changes[commit.sha])

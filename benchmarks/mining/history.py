@@ -12,10 +12,17 @@ _RENAMES = ["-M50%", "-l5000"]
 
 
 @dataclass(frozen=True, slots=True)
+class NewMigration:
+    path: str
+    # Git reports a new migration as a rename when the commit also deletes a similar one.
+    replaces: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Commit:
     sha: str
     parent: str | None
-    added_migrations: tuple[str, ...]
+    migrations: tuple[NewMigration, ...]
 
 
 def _git(git_dir: Path, *args: str) -> list[str]:
@@ -23,7 +30,7 @@ def _git(git_dir: Path, *args: str) -> list[str]:
 
 
 def commits_adding_migrations(git_dir: Path, pin: str) -> Iterator[Commit]:
-    """Non-merge commits that add a file under migrations/, oldest first."""
+    """Non-merge commits that add or rename a file under migrations/, oldest first."""
     output = subprocess.run(
         _git(
             git_dir,
@@ -31,9 +38,9 @@ def commits_adding_migrations(git_dir: Path, pin: str) -> Iterator[Commit]:
             "--no-merges",
             "--reverse",
             "--topo-order",
-            "--root",
-            "--diff-filter=A",
-            "--name-only",
+            "--no-show-signature",
+            "--diff-filter=AR",
+            "--name-status",
             "--format=%x00%H %P",
             *_RENAMES,
             pin,
@@ -45,11 +52,16 @@ def commits_adding_migrations(git_dir: Path, pin: str) -> Iterator[Commit]:
         check=True,
     ).stdout.decode("utf-8", errors="replace")
     for record in output.split("\0")[1:]:
-        header, _, names = record.partition("\n")
+        header, _, rows = record.partition("\n")
         sha, *parents = header.split()
-        paths = tuple(sorted(n for n in names.splitlines() if n and not n.endswith("/__init__.py")))
-        if paths:
-            yield Commit(sha, parents[0] if parents else None, paths)
+        found = []
+        for row in rows.splitlines():
+            _, *paths = row.split("\t")
+            if paths and not paths[-1].endswith("/__init__.py"):
+                found.append(NewMigration(paths[-1], paths[0] if len(paths) == 2 else None))
+        if found:
+            migrations = tuple(sorted(found, key=lambda m: m.path))
+            yield Commit(sha, parents[0] if parents else None, migrations)
 
 
 def changed_files(git_dir: Path, commits: Iterable[str]) -> dict[str, list[str]]:

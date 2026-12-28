@@ -11,7 +11,7 @@ from typing import Any
 from benchmarks.mining.mine import MinedRepo
 
 # Bump when a rule in METHODOLOGY.md changes.
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 
 def build(mined: list[MinedRepo]) -> dict[str, bytes]:

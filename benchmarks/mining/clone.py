@@ -6,8 +6,10 @@ or picked up by local tooling.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +41,9 @@ def ensure_clone(repo: Repo, root: Path) -> Path:
         git_dir.parent.mkdir(parents=True, exist_ok=True)
         url = f"https://github.com/{repo.name}.git"
         partial = git_dir.with_suffix(".partial")
+        if partial.exists():
+            # Left behind by an interrupted run.
+            shutil.rmtree(partial, onexc=_remove_read_only)
         subprocess.run(
             ["git", "clone", "--quiet", "--bare", "--single-branch", url, str(partial)],
             check=True,
@@ -47,6 +52,12 @@ def ensure_clone(repo: Repo, root: Path) -> Path:
     if not _has_commit(git_dir, repo.pin):
         raise RuntimeError(f"{repo.name}: pinned commit is not in {git_dir}")
     return git_dir
+
+
+def _remove_read_only(retry: Callable[[str], object], path: str, _: BaseException) -> None:
+    # Git marks pack files read-only, which Windows refuses to delete.
+    Path(path).chmod(0o700)
+    retry(path)
 
 
 def _has_commit(git_dir: Path, commit: str) -> bool:

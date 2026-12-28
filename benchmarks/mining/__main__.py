@@ -30,17 +30,20 @@ def main() -> int:
     if options.role is not None:
         return 0
 
-    files = manifest.build(mined)
+    return publish(manifest.build(mined), options.output, refreeze=options.refreeze)
+
+
+def publish(files: dict[str, bytes], output: Path, *, refreeze: bool = False) -> int:
     print(f"\nmanifest sha256: {manifest.digest(files)}")
-    changed = manifest.differing(files, options.output)
+    changed = manifest.differing(files, output)
     if not changed:
         print("matches the frozen dataset")
         return 0
-    if (options.output / "manifest.json").exists() and not options.refreeze:
+    if (output / "manifest.json").exists() and not refreeze:
         print(f"DIFFERS from the frozen dataset in {len(changed)} files", file=sys.stderr)
         return 1
-    manifest.write(files, options.output)
-    print(f"wrote {len(files)} files to {options.output}")
+    manifest.write(files, output)
+    print(f"wrote {len(files)} files to {output}")
     return 0
 
 

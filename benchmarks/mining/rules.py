@@ -7,8 +7,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
-from migrascope.core.types import Operation, ParsedMigration, SchemaChange, Scope
-from migrascope.migrations.django import SOUTH
+from migrascope.core.types import (
+    Ignored,
+    Location,
+    Operation,
+    ParsedMigration,
+    SchemaChange,
+    Scope,
+    Unresolved,
+)
+from migrascope.migrations.django import OPAQUE_REASONS, SOUTH
 
 MAX_CODE_FILES = 15
 
@@ -24,7 +32,33 @@ _TEST_FILE = re.compile(r"tests\.py|conftest\.py|test_.*\.py|.*_test\.py")
 
 def is_test_file(path: str) -> bool:
     parts = PurePosixPath(path)
-    return bool(_TEST_DIRECTORIES & set(parts.parts[:-1]) or _TEST_FILE.fullmatch(parts.name))
+    return in_test_directory(path) or bool(_TEST_FILE.fullmatch(parts.name))
+
+
+def in_test_directory(path: str) -> bool:
+    return bool(_TEST_DIRECTORIES & set(PurePosixPath(path).parts[:-1]))
+
+
+def without_repeats(new: ParsedMigration, old: ParsedMigration) -> ParsedMigration:
+    """Drop everything a replaced migration already contained."""
+
+    def key(record: SchemaChange | Unresolved | Ignored) -> object:
+        if isinstance(record, SchemaChange) and record.model is not None:
+            # Default table names change when the app directory is renamed.
+            record = replace(record, table=None, new_table=None)
+        return replace(record, location=Location("", 0))
+
+    records: list[SchemaChange | Unresolved | Ignored] = []
+    records += old.changes
+    records += old.unresolved
+    records += old.ignored
+    before = {key(r) for r in records}
+    return replace(
+        new,
+        changes=[r for r in new.changes if key(r) not in before],
+        unresolved=[r for r in new.unresolved if key(r) not in before],
+        ignored=[r for r in new.ignored if key(r) not in before],
+    )
 
 
 def is_code_file(path: str) -> bool:
@@ -42,6 +76,8 @@ class Candidate:
     scope: str | None
     file: str
     line: int
+    # Name before the commit, when the same commit also renames the model.
+    parent_model: str | None = None
     reason: str | None = None
 
     @property
@@ -62,12 +98,14 @@ def candidates(
     found: list[Candidate] = []
     live = [(path, parsed) for path, parsed in files if not parsed.squashed]
     names = _names_present_afterwards(live)
+    created = _created_models(live)
+    old_names = _renamed_models(live)
     for path, parsed in files:
         app = PurePosixPath(path).parent.parent.name
         file_reason = None
         if parsed.squashed:
             file_reason = "squashed_migration"
-        elif is_test_file(path):
+        elif in_test_directory(path):
             file_reason = "test_app_migration"
         elif not has_parent:
             file_reason = "no_parent_commit"
@@ -77,7 +115,9 @@ def candidates(
             reason = file_reason
             if reason is None and _identity(app, change.model, change.field) in names:
                 reason = "added_in_same_commit"
-            if reason is None and change.field and _identity(app, change.model, None) in names:
+            parent_model = old_names.get((app, (change.model or "").lower()))
+            owners = {(app, (m or "").lower()) for m in (change.model, parent_model)}
+            if reason is None and owners & created:
                 reason = "added_in_same_commit"
             found.append(
                 Candidate(
@@ -89,6 +129,7 @@ def candidates(
                     scope=change.scope,
                     file=path,
                     line=change.location.line,
+                    parent_model=parent_model,
                     reason=reason,
                 )
             )
@@ -103,6 +144,13 @@ def candidates(
             _excluded(path, app, SOUTH, u.location.line, "south_migration", file_reason)
             for u in parsed.unresolved
             if u.operation == SOUTH
+        )
+        found.extend(
+            _excluded(
+                path, app, u.operation or "", u.location.line, "opaque_operation", file_reason
+            )
+            for u in parsed.unresolved
+            if u.reason in OPAQUE_REASONS
         )
         raw = [c for c in parsed.changes if c.model is None and c.operation in DESTRUCTIVE]
         if raw and not changes and not unresolved:
@@ -120,6 +168,27 @@ def _is_django_destructive(change: SchemaChange) -> bool:
 
 def _identity(app: str, model: str | None, field: str | None) -> tuple[str, str, str | None]:
     return (app, (model or "").lower(), field.lower() if field else None)
+
+
+def _created_models(files: Sequence[tuple[str, ParsedMigration]]) -> set[tuple[str, str]]:
+    return {
+        (PurePosixPath(path).parent.parent.name, (ignored.model or "").lower())
+        for path, parsed in files
+        for ignored in parsed.ignored
+        if ignored.operation == "CreateModel"
+    }
+
+
+def _renamed_models(files: Sequence[tuple[str, ParsedMigration]]) -> dict[tuple[str, str], str]:
+    """New model name to the name it had before the commit."""
+    result: dict[tuple[str, str], str] = {}
+    for path, parsed in files:
+        app = PurePosixPath(path).parent.parent.name
+        for change in parsed.changes:
+            if change.new_model is not None and change.model is not None:
+                original = result.get((app, change.model.lower()), change.model)
+                result[(app, change.new_model.lower())] = original
+    return result
 
 
 def _names_present_afterwards(
@@ -169,7 +238,7 @@ def _merge_scopes(found: list[Candidate]) -> list[Candidate]:
         key = (
             (candidate.target, candidate.reason)
             if candidate.model
-            else (candidate.file, candidate.line, candidate.operation)
+            else (candidate.file, candidate.line, candidate.operation, candidate.reason)
         )
         previous = merged.get(key)
         if previous is None:

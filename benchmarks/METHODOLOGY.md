@@ -37,7 +37,11 @@ The split is by repository, so held-out results measure behavior on unseen proje
 
 ## Which commits are considered
 
-Every non-merge commit reachable from the pinned commit that adds a Python file under a `migrations/` directory. Git's rename detection is on, so moving or renumbering a migration does not add a case. Changes made only while resolving a merge are not visible to this method.
+Every non-merge commit reachable from the pinned commit that adds a Python file under a `migrations/` directory.
+
+Git reports a new migration as a rename when the commit also deletes a similar one. Renamed files are therefore read too, and only the operations the old file did not contain are considered. Moving or renumbering a migration adds no case.
+
+Two kinds of change are not visible to this method: edits to a migration that already existed, and changes made only while resolving a merge.
 
 History is used instead of the current files because projects delete old migrations when they squash them.
 
@@ -61,14 +65,19 @@ Every excluded candidate is recorded with the first matching reason.
 | Reason | Rule |
 |---|---|
 | `squashed_migration` | The file has a non-empty `replaces`. It repeats changes already counted. |
-| `test_app_migration` | The migration belongs to a test application. |
+| `test_app_migration` | The migration is inside a `test`, `tests` or `testing` directory. |
 | `no_parent_commit` | There is no earlier version of the code to analyze. |
 | `south_migration` | The file uses South, the tool that preceded Django 1.7 migrations. Counted per file, whether or not it is destructive. |
 | `raw_sql_only` | The only destructive changes are in raw SQL. |
 | `unresolved_operation` | A destructive operation has computed arguments, so the target is unknown. |
+| `opaque_operation` | A custom operation class, code that builds the operations list, or a file that does not parse. It may or may not be destructive. Counted per occurrence. |
 | `added_in_same_commit` | The model or field is also created in the same commit, or another field is renamed to its name. It either did not exist at the parent commit or still exists afterwards. |
 | `duplicate_change` | An earlier commit made the same change with the same scope, for example before a revert. |
 | `too_many_code_files` | The commit changes more than 15 code files. |
+
+`RunPython`, and raw SQL that cannot be read, are not recorded as candidates. Neither uses the four operations above.
+
+If a commit renames a model and also changes one of its fields, the field's case records the model's earlier name as `parent_model`, because that is the name in the code being analyzed.
 
 ## Choosing which cases to label
 
@@ -78,3 +87,13 @@ If not every case is labeled, the order is fixed in advance. Commits are sorted 
 
 - Five open-source Django projects do not represent all Django code.
 - Dataset files hold commit IDs, paths and names. They contain no third-party source code.
+
+## Changes to these rules
+
+**Version 2, before any case was labeled or scored.** A code review of version 1 found that the miner did not follow the rules above. The dataset was rebuilt once.
+
+- Migrations that Git reported as renames were skipped, which lost new destructive changes without recording them.
+- Changing a field on a model renamed in the same commit was excluded as if the model were new.
+- A migration whose own file name looked like a test was excluded as a test application.
+- Custom and computed operations left no exclusion record. They are now `opaque_operation`.
+- A field or model rename that keeps its column or table is now recorded with scope `state`.

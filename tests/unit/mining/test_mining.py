@@ -5,8 +5,10 @@ from pathlib import Path
 import pytest
 
 from benchmarks.mining import manifest
+from benchmarks.mining import mine as mine_module
+from benchmarks.mining.__main__ import publish
 from benchmarks.mining.clone import Repo, load_repos
-from benchmarks.mining.mine import MinedRepo, mine
+from benchmarks.mining.mine import MinedRepo, MiningError, clone_and_mine, mine
 from benchmarks.mining.rules import is_code_file, is_test_file
 
 
@@ -235,3 +237,86 @@ def test_split_is_frozen() -> None:
         "wagtail/wagtail": "heldout",
         "pretix/pretix": "heldout",
     }
+
+
+FILLER = [f"AddIndex('m{i}', models.Index(fields=['a']))" for i in range(12)]
+
+
+def test_new_change_in_a_replaced_migration_is_found(history: History) -> None:
+    history.migrate(*FILLER, "RemoveField('customer', 'phone')")
+    history.git("rm", "-q", "shop/migrations/0001_x.py")
+    sha = history.migrate(*FILLER, "RemoveField('customer', 'phone')", REMOVE)
+    status = history.git("show", "--format=", "--name-status", "-M50%", sha)
+    assert status.splitlines()[-1].startswith("R"), "Git must see this as a rename"
+    mined = history.mine()
+    assert [c["field"] for c in mined.cases] == ["phone", "email"]
+    assert mined.excluded == []
+
+
+def test_merge_commits_are_skipped(history: History) -> None:
+    history.git("switch", "-q", "-c", "side")
+    history.migrate(REMOVE)
+    history.git("switch", "-q", "main")
+    history.commit({"other.txt": "x"})
+    history.git("merge", "-q", "--no-ff", "--no-commit", "side")
+    history.migrate("DeleteModel('Order')")
+    assert [c["operation"] for c in history.mine().cases] == ["RemoveField"]
+
+
+def test_oversized_commit_still_counts_as_the_earlier_one(history: History) -> None:
+    history.migrate(REMOVE, code=16)
+    history.commit({"shop/migrations/0001_x.py": None})
+    history.migrate(REMOVE)
+    assert reasons(history.mine()) == ["too_many_code_files", "duplicate_change"]
+
+
+def test_field_on_a_renamed_model_keeps_its_old_model_name(history: History) -> None:
+    history.migrate("RenameModel('Order', 'Sale')", "RemoveField('sale', 'note')")
+    mined = history.mine()
+    assert mined.excluded == []
+    assert [(c["model"], c["parent_model"]) for c in mined.cases] == [
+        ("Order", None),
+        ("sale", "Order"),
+    ]
+
+
+def test_field_on_a_created_then_renamed_model_is_excluded(history: History) -> None:
+    history.migrate(
+        "CreateModel('Tmp', fields=[])", "RenameModel('Tmp', 'Sale')", "RemoveField('sale', 'x')"
+    )
+    mined = history.mine()
+    assert [c["operation"] for c in mined.cases] == []
+    assert set(reasons(mined)) == {"added_in_same_commit"}
+
+
+def test_migration_named_like_a_test_is_not_a_test_app(history: History) -> None:
+    history.commit({"shop/migrations/0002_remove_ab_test.py": migration(REMOVE), "shop/a.py": ""})
+    assert len(history.mine().cases) == 1
+
+
+@pytest.mark.parametrize("operation", ["custom.SafeRemoveField('c', 'x')", "*build()"])
+def test_opaque_operation_is_recorded(history: History, operation: str) -> None:
+    source = f"class Migration(migrations.Migration):\n    operations = [{operation}]\n"
+    history.commit({"shop/migrations/0001_x.py": source})
+    assert reasons(history.mine()) == ["opaque_operation"]
+
+
+def test_heldout_errors_do_not_reveal_details(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail(*_: object) -> None:
+        raise ValueError("secret source text")
+
+    monkeypatch.setattr(mine_module, "ensure_clone", fail)
+    with pytest.raises(MiningError) as caught:
+        clone_and_mine(Repo("owner/project", "heldout", "0"), tmp_path)
+    assert str(caught.value) == "owner/project: ValueError"
+    assert caught.value.__suppress_context__
+
+
+def test_frozen_dataset_is_not_overwritten(tmp_path: Path) -> None:
+    assert publish({"manifest.json": b"1"}, tmp_path) == 0
+    assert publish({"manifest.json": b"2"}, tmp_path) == 1
+    assert (tmp_path / "manifest.json").read_bytes() == b"1"
+    assert publish({"manifest.json": b"2"}, tmp_path, refreeze=True) == 0
+    assert (tmp_path / "manifest.json").read_bytes() == b"2"
