@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import PurePath
 
 from tree_sitter import Node
@@ -15,6 +16,7 @@ from migrascope.core.types import (
     Scope,
     Unresolved,
 )
+from migrascope.migrations.fields import AUTO_FIELDS, read_field
 from migrascope.migrations.python_source import (
     Arguments,
     Constants,
@@ -59,40 +61,6 @@ _IGNORED = {
 # South was the migration tool before Django 1.7. Its files use the same directory and class name.
 SOUTH = "South"
 _SOUTH_BASES = {"SchemaMigration", "DataMigration"}
-_AUTO_FIELDS = {"AutoField", "BigAutoField", "SmallAutoField"}
-_RELATIONS = {"ForeignKey", "OneToOneField", "ParentalKey"}
-_PLAIN_FIELDS = {
-    "ArrayField",
-    "BigIntegerField",
-    "BinaryField",
-    "BooleanField",
-    "CharField",
-    "DateField",
-    "DateTimeField",
-    "DecimalField",
-    "DurationField",
-    "EmailField",
-    "FileField",
-    "FilePathField",
-    "FloatField",
-    "GeneratedField",
-    "GenericIPAddressField",
-    "ImageField",
-    "IntegerField",
-    "JSONField",
-    "NullBooleanField",
-    "PositiveBigIntegerField",
-    "PositiveIntegerField",
-    "PositiveSmallIntegerField",
-    "SearchVectorField",
-    "SlugField",
-    "SmallIntegerField",
-    "TextField",
-    "TimeField",
-    "URLField",
-    "UUIDField",
-}
-_MANY_TO_MANY = {"ManyToManyField", "ParentalManyToManyField", "TaggableManager"}
 
 # Reasons that may hide any operation, including a destructive one.
 OPAQUE_REASONS = frozenset(
@@ -107,7 +75,6 @@ OPAQUE_REASONS = frozenset(
         "unknown operation class",
     }
 )
-_SIZE_ARGUMENTS = ("max_length", "max_digits", "decimal_places")
 
 
 def parse_django(
@@ -212,6 +179,7 @@ class _Reader:
         self.state = state if state is not None else ProjectState()
         self.models = self.state.models
         self.active: set[int] = set()
+        self.database_half = False
 
     # Finding operations
 
@@ -324,7 +292,9 @@ class _Reader:
             if field_name is None:
                 model.complete = False
                 continue
-            model.fields[field_name.value.lower()] = self._field(field_name.value, parts[1])
+            model.fields[field_name.value.lower()] = read_field(
+                field_name.value, parts[1], self.constants
+            )
         if fields is None or fields.type not in ("list", "tuple"):
             model.complete = False
         options = args.get(2, "options")
@@ -341,7 +311,7 @@ class _Reader:
                 model.explicit = True
             elif key.value in ("proxy", "managed"):
                 model.unmanaged |= self.constants.boolean(value) is (key.value == "proxy")
-        if scope is not Scope.DATABASE:
+        if self._tracks(scope):
             self.models[self._key(name)] = model
         if scope is not Scope.STATE and model.table is not None and not model.unmanaged:
             self._create_table(name, model)
@@ -379,8 +349,13 @@ class _Reader:
             self._dynamic(node, "DeleteModel")
             return
         table, assumed = self._table(name)
+        known = self.models.get(self._key(name))
         self._change(Operation.DROP_TABLE, node, scope, table=table, model=name, assumed=assumed)
-        if scope is not Scope.DATABASE:
+        if known is not None and scope is not Scope.STATE:
+            for field in known.fields.values():
+                if field.join_table is not None:
+                    self.state.database.tables.pop(field.join_table, None)
+        if self._tracks(scope):
             self.models.pop(self._key(name), None)
 
     def _rename_model(self, node: Node, args: Arguments, scope: Scope) -> None:
@@ -391,6 +366,8 @@ class _Reader:
             return
         known = self.models.get(self._key(old))
         table, assumed = self._table(old)
+        if scope is not Scope.STATE:
+            self._rename_join_columns(old, new)
         new_table: str | None = self._default_table(new)
         if known is not None and known.explicit:
             # An explicit db_table survives a model rename.
@@ -411,10 +388,27 @@ class _Reader:
         )
         if known is not None and scope is not Scope.STATE and table and new_table:
             self._rename_join_tables(known, table, new_table)
-        if known is not None and scope is not Scope.DATABASE:
+        if known is not None and self._tracks(scope):
             known.table = new_table
             known.name = new
             self.models[self._key(new)] = self.models.pop(self._key(old))
+
+    def _rename_join_columns(self, old: str, new: str) -> None:
+        """Join tables name their columns after the models at each end."""
+        before, after = old.lower(), new.lower()
+        pairs = {f"{p}{before}_id": f"{p}{after}_id" for p in ("", "from_", "to_")}
+        for (app, name), model in self.models.items():
+            for field in model.fields.values():
+                target = (field.target or "").lower()
+                full = target if "." in target else f"{app}.{target}"
+                owns = (app, name) == self._key(old)
+                if field.join_table is None or not (owns or full == f"{self.app}.{before}"):
+                    continue
+                table = self.state.database.tables.get(field.join_table)
+                if table is not None:
+                    table.columns = {pairs.get(c, c): kept for c, kept in table.columns.items()}
+                if full == f"{self.app}.{before}":
+                    field.target = f"{self.app}.{new}"
 
     def _rename_join_tables(self, model: Model, old: str, new: str) -> None:
         tables = self.state.database.tables
@@ -453,7 +447,7 @@ class _Reader:
         known = self.models.get(self._key(name))
         if known is not None and scope is not Scope.STATE and table:
             self._rename_join_tables(known, table, new_table)
-        if scope is not Scope.DATABASE:
+        if self._tracks(scope):
             model = self.models.setdefault(self._key(name), Model(name))
             model.table = new_table
             model.explicit = target.type != "none"
@@ -500,7 +494,7 @@ class _Reader:
             if known.join_table in tables:
                 tables[renamed] = tables.pop(known.join_table)
             known.join_table = renamed
-        if known is not None and scope is not Scope.DATABASE:
+        if known is not None and self._tracks(scope):
             fields = self.models[self._key(model)].fields
             fields.pop(old.lower())
             known.column = new_column
@@ -529,7 +523,7 @@ class _Reader:
         )
         if known is not None and known.join_table and scope is not Scope.STATE:
             self.state.database.tables.pop(known.join_table, None)
-        if known is not None and scope is not Scope.DATABASE:
+        if known is not None and self._tracks(scope):
             self.models[self._key(model)].fields.pop(name.lower())
 
     def _add_field(self, node: Node, args: Arguments, scope: Scope) -> None:
@@ -550,7 +544,7 @@ class _Reader:
             self._unresolved(node, "field definition is computed", operation)
             return
         previous = self._known_field(model, name)
-        new = self._field(name, definition)
+        new = read_field(name, definition, self.constants)
         options = arguments(definition)
         table, assumed = self._table(model)
         if new.assumed:
@@ -574,8 +568,14 @@ class _Reader:
                 nullable=new.nullable,
             )
 
-        if scope is not Scope.DATABASE:
+        if self._tracks(scope):
             self.models.setdefault(self._key(model), Model(model)).fields[name.lower()] = new
+        stored = self.state.database.tables.get(table) if table is not None else None
+        if stored is not None and scope is not Scope.STATE and previous is not None:
+            old_column = stored.columns.get(previous.column or "")
+            if old_column is not None:
+                # Loosening a column is not a tracked change, but the snapshot has to show it.
+                old_column.nullable = new.nullable
         if new.many_to_many:
             # Stored in a join table, so the model's own table gains no column.
             if operation == "AddField" and scope is not Scope.STATE and table:
@@ -590,7 +590,7 @@ class _Reader:
             # omits the column still fails. Only db_default stays in the database.
             filled = (
                 "db_default" in options.keyword
-                or new.type in _AUTO_FIELDS
+                or new.type in AUTO_FIELDS
                 or new.type == "GeneratedField"
             )
             optional = nullable or filled
@@ -662,7 +662,12 @@ class _Reader:
             self._dynamic(node, "SeparateDatabaseAndState")
         # Nested inside another split, only the enclosing half takes effect.
         if scope is not Scope.STATE:
+            # Later operations in this half build on earlier ones, but the models themselves
+            # only change in the other half.
+            kept, tracking = self.models, self.database_half
+            self.models, self.database_half = copy.deepcopy(kept), True
             self.read_operations(database, Scope.DATABASE)
+            self.models, self.database_half = kept, tracking
         if scope is not Scope.DATABASE:
             self.read_operations(state, Scope.STATE)
 
@@ -671,6 +676,9 @@ class _Reader:
     def _string(self, args: Arguments, position: int, name: str) -> str | None:
         value = self.constants.string(args.get(position, name))
         return value.value if value is not None else None
+
+    def _tracks(self, scope: Scope) -> bool:
+        return scope is not Scope.DATABASE or self.database_half
 
     def _key(self, model: str) -> tuple[str, str]:
         return self.app, model.lower()
@@ -688,56 +696,6 @@ class _Reader:
     def _known_field(self, model: str, name: str) -> Field | None:
         known = self.models.get(self._key(model))
         return known.fields.get(name.lower()) if known is not None else None
-
-    def _field(self, name: str, node: Node) -> Field:
-        node = self.constants.resolve(node)
-        if node.type != "call":
-            return Field(column=name, assumed=True)
-        kind, _ = callee(node)
-        args = arguments(node)
-        if kind in _MANY_TO_MANY:
-            through = args.keyword.get("through")
-            return Field(
-                column=None,
-                type=kind,
-                many_to_many=True,
-                target=self._target(args),
-                join_table=f"{{table}}_{name}" if through is None else None,
-            )
-        # Subclasses such as TreeForeignKey keep the parent's column naming.
-        relation = kind in _RELATIONS or (kind or "").endswith(("ForeignKey", "OneToOneField"))
-        column = f"{name}_id" if relation else name
-        assumed = kind not in _RELATIONS | _PLAIN_FIELDS | _AUTO_FIELDS
-        db_column = args.keyword.get("db_column")
-        explicit = db_column is not None and db_column.type != "none"
-        if explicit:
-            value = self.constants.string(db_column)
-            column = value.value if value is not None else column
-            assumed = value is None
-        sizes = [f"{k}={text(args.keyword[k])}" for k in _SIZE_ARGUMENTS if k in args.keyword]
-        return Field(
-            column,
-            f"{kind}({', '.join(sizes)})" if sizes else kind,
-            nullable=self._nullable(kind, args),
-            explicit=explicit,
-            assumed=assumed,
-            target=self._target(args) if relation else None,
-        )
-
-    def _nullable(self, kind: str | None, args: Arguments) -> bool | None:
-        null = args.keyword.get("null")
-        if kind == "NullBooleanField":
-            return True
-        if null is None:
-            return None if args.has_splat else False
-        return self.constants.boolean(null)
-
-    def _target(self, args: Arguments) -> str | None:
-        node = args.get(0, "to")
-        if node is None:
-            return None
-        value = self.constants.string(node)
-        return value.value if value is not None else text(node)
 
     def _location(self, node: Node) -> Location:
         return Location(self.result.path, line(node))

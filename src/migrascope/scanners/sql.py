@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 
 from sqlglot import exp
 from sqlglot.dialects.postgres import Postgres
@@ -79,8 +79,17 @@ def scan_sql(
             continue
         for node in nodes:
             if node is not None:
-                _Resolver(result, path, database, locate, start, symbol).statement(node)
+                resolver = _Resolver(result, path, database, locate, start, symbol)
+                try:
+                    resolver.statement(node)
+                except (AttributeError, TypeError, RecursionError) as error:
+                    # One statement of an unexpected shape must not end the whole scan.
+                    unresolved(start, f"cannot analyze this statement: {type(error).__name__}")
     return result
+
+
+# Column names, each with the table it was passed through from by SELECT *, if any.
+type _Columns = dict[str, str | None]
 
 
 @dataclass(slots=True)
@@ -89,13 +98,13 @@ class _Source:
 
     table: str | None
     # None when the columns are not known, so any name could belong to it.
-    columns: set[str] | None
+    columns: _Columns | None
 
 
 @dataclass(slots=True)
 class _Scope:
     parent: _Scope | None
-    ctes: dict[str, set[str] | None]
+    ctes: dict[str, _Columns | None]
     sources: dict[str, _Source] = field(default_factory=dict)
     # Names given in SELECT, which ORDER BY may refer to.
     aliases: set[str] = field(default_factory=set)
@@ -126,6 +135,10 @@ class _Resolver:
             self._query(node, None, {})
         elif isinstance(node, exp.Create):
             self._create(node)
+        elif isinstance(node, exp.Copy):
+            self._add_source_with_columns(node.this)
+        elif isinstance(node, exp.Comment) and isinstance(node.this, exp.Column):
+            self._column(node.this, _Scope(None, {}), Access.DEFINE)
         elif isinstance(node, exp.Alter | exp.Drop):
             self._definition(node)
         elif not isinstance(node, _NO_REFERENCES):
@@ -134,8 +147,8 @@ class _Resolver:
     # Queries. Each returns the names of its output columns, or None if unknown.
 
     def _query(
-        self, node: exp.Expr, parent: _Scope | None, ctes: dict[str, set[str] | None]
-    ) -> set[str] | None:
+        self, node: exp.Expr, parent: _Scope | None, ctes: dict[str, _Columns | None]
+    ) -> _Columns | None:
         ctes = self._read_ctes(node, parent, ctes)
         if isinstance(node, exp.Subquery):
             columns = self._query(node.this, parent, ctes)
@@ -143,7 +156,8 @@ class _Resolver:
         if isinstance(node, exp.SetOperation):
             columns = self._query(node.this, parent, ctes)
             self._query(node.expression, parent, ctes)
-            scope = _Scope(parent, ctes, {"": _Source(None, columns)}, set(columns or ()))
+            scope = _Scope(parent, ctes, {"": _Source(None, dict.fromkeys(columns or ()))})
+            scope.aliases = set(columns or ())
             for key in ("order", "limit", "offset"):
                 self._walk(node.args.get(key), scope)
             return columns
@@ -155,11 +169,13 @@ class _Resolver:
             return self._update(node, parent, ctes)
         if isinstance(node, exp.Delete):
             return self._delete(node, parent, ctes)
+        if isinstance(node, exp.Merge):
+            return self._merge(node, parent, ctes)
         self._query_parts(node, _Scope(parent, ctes))
         return None
 
     def _query_parts(self, node: exp.Expr, scope: _Scope) -> None:
-        """Best effort for statements without special handling, such as MERGE."""
+        """Best effort for statements without special handling."""
         for table in node.find_all(exp.Table):
             if table.find_ancestor(exp.Query) is None:
                 self._add_source(table, scope, Access.WRITE if table is node.this else Access.READ)
@@ -167,8 +183,8 @@ class _Resolver:
             self._walk(child, scope)
 
     def _read_ctes(
-        self, node: exp.Expr, parent: _Scope | None, ctes: dict[str, set[str] | None]
-    ) -> dict[str, set[str] | None]:
+        self, node: exp.Expr, parent: _Scope | None, ctes: dict[str, _Columns | None]
+    ) -> dict[str, _Columns | None]:
         with_ = node.args.get("with_") or node.args.get("with")
         if with_ is None:
             return ctes
@@ -181,39 +197,67 @@ class _Resolver:
         return ctes
 
     @staticmethod
-    def _renamed(node: exp.Expr, columns: set[str] | None) -> set[str] | None:
+    def _renamed(node: exp.Expr, columns: _Columns | None) -> _Columns | None:
         """Apply a column list such as ``AS t(a, b)``."""
         alias = node.args.get("alias")
         listed = alias.args.get("columns") if isinstance(alias, exp.TableAlias) else None
         if not listed:
             return columns
-        return {identifier_name(c) or "" for c in listed}
+        names = [identifier_name(c) or "" for c in listed]
+        origins = list(columns.values()) if columns is not None else []
+        return {n: origins[i] if i < len(origins) else None for i, n in enumerate(names)}
 
     def _select(
-        self, node: exp.Select, parent: _Scope | None, ctes: dict[str, set[str] | None]
-    ) -> set[str] | None:
+        self, node: exp.Select, parent: _Scope | None, ctes: dict[str, _Columns | None]
+    ) -> _Columns | None:
         scope = _Scope(parent, ctes)
         from_ = node.args.get("from_") or node.args.get("from")
         if from_ is not None:
             self._add_source(from_.this, scope)
         self._add_joins(node, scope)
 
-        columns: set[str] | None = set()
+        columns: _Columns | None = {}
         for projection in node.expressions:
             if projection.is_star:
                 expanded = self._expand_star(projection, scope)
-                columns = columns | expanded if columns is not None and expanded else None
-            elif columns is not None and (name := _output_name(projection)):
-                columns.add(name)
-            if isinstance(projection, exp.Alias) and (name := _output_name(projection)):
+                both = columns is not None and expanded is not None
+                columns = {**(columns or {}), **(expanded or {})} if both else None
+            elif name := _output_name(projection):
                 scope.aliases.add(name)
+                if columns is not None:
+                    columns[name] = None
         handled = {"from_", "from", "joins", "laterals", "with_", "with"}
         for key, value in node.args.items():
             if key in handled:
                 continue
             for item in value if isinstance(value, list) else [value]:
-                self._walk(item, scope, aliases=key == "order")
+                if key in ("order", "group"):
+                    self._ordering(item, scope, inputs_first=key == "group")
+                else:
+                    self._walk(item, scope)
         return columns
+
+    def _ordering(self, node: object, scope: _Scope, *, inputs_first: bool) -> None:
+        """ORDER BY and GROUP BY, where a bare name can mean an output column.
+
+        Inside an expression it never does. GROUP BY prefers a real column of that name.
+        """
+        if not isinstance(node, exp.Expr):
+            return
+        for item in node.expressions:
+            bare = item.this if isinstance(item, exp.Ordered) else item
+            name = identifier_name(bare.this) if isinstance(bare, exp.Column) else None
+            if name in scope.aliases and bare.args.get("table") is None:
+                real = any(
+                    s.columns is not None and name in s.columns for s in scope.sources.values()
+                )
+                if not (inputs_first and real):
+                    continue
+            self._walk(item, scope)
+        for key, value in node.args.items():
+            if key != "expressions":
+                for part in value if isinstance(value, list) else [value]:
+                    self._walk(part, scope)
 
     def _add_joins(self, node: exp.Expr, scope: _Scope) -> None:
         joins = [*(node.args.get("joins") or []), *(node.args.get("laterals") or [])]
@@ -225,12 +269,34 @@ class _Resolver:
             for column in join.args.get("using") or []:
                 name = identifier_name(column)
                 for source in scope.sources.values():
-                    known = source.columns is not None and name in source.columns
-                    if name and source.table is not None and known:
+                    if not name or source.table is None:
+                        continue
+                    if source.columns is None:
+                        guess = "join column, on a table missing from the schema"
+                        self._refer(column, source.table, name, Access.READ, guess, Confidence.LOW)
+                    elif name in source.columns:
                         self._refer(column, source.table, name, Access.READ, "join column")
+            if str(join.args.get("method") or "").upper() == "NATURAL":
+                self._natural_join(join, scope)
         for join in joins:
             if isinstance(join, exp.Join):
                 self._walk(join.args.get("on"), scope)
+
+    def _natural_join(self, join: exp.Join, scope: _Scope) -> None:
+        *left, right = scope.sources.values()
+        for source in left:
+            for name in set(source.columns or ()) & set(right.columns or ()):
+                for table in (source.table, right.table):
+                    if table is not None:
+                        self._refer(join, table, name, Access.READ, "shared by a natural join")
+
+    def _add_source_with_columns(self, node: exp.Expr) -> None:
+        """COPY t (a, b)."""
+        scope = _Scope(None, {})
+        self._add_source(node.this if isinstance(node, exp.Schema) else node, scope, Access.WRITE)
+        for source in scope.sources.values():
+            for column in node.expressions if isinstance(node, exp.Schema) else []:
+                self._target_column(column, source, scope, Access.WRITE)
 
     def _add_source(self, node: exp.Expr, scope: _Scope, access: Access = Access.READ) -> None:
         alias = identifier_name(node.args.get("alias"))
@@ -241,7 +307,11 @@ class _Resolver:
                 scope.sources[alias or name] = _Source(None, scope.ctes[name])
             else:
                 table = Database.key(schema, name)
-                scope.sources[alias or name] = _Source(table, self._columns(table))
+                label = alias or name
+                if label in scope.sources:
+                    # The same table name in two schemas.
+                    label = table
+                scope.sources[label] = _Source(table, self._columns(table))
                 self._refer(node.this, table, None, access, "table name")
             self._add_joins(node, scope)
         elif isinstance(node, exp.Subquery | exp.Lateral | exp.Paren):
@@ -267,9 +337,10 @@ class _Resolver:
             listed = self._renamed(node, None)
             scope.sources[alias or f"#{len(scope.sources)}"] = _Source(None, listed)
 
-    def _expand_star(self, projection: exp.Expr, scope: _Scope) -> set[str] | None:
+    def _expand_star(self, projection: exp.Expr, scope: _Scope) -> _Columns | None:
         qualifier = identifier_name(projection.args.get("table"))
-        columns: set[str] = set()
+        columns: _Columns = {}
+        known = True
         for name, source in scope.sources.items():
             if qualifier is not None and name != qualifier:
                 continue
@@ -283,15 +354,17 @@ class _Resolver:
                     Confidence.LOW,
                 )
             if source.columns is None:
-                return None
-            columns |= source.columns
-        return columns
+                known = False
+                continue
+            for column, origin in source.columns.items():
+                columns[column] = source.table or origin
+        return columns if known else None
 
     # Writes
 
     def _insert(
-        self, node: exp.Insert, parent: _Scope | None, ctes: dict[str, set[str] | None]
-    ) -> set[str] | None:
+        self, node: exp.Insert, parent: _Scope | None, ctes: dict[str, _Columns | None]
+    ) -> _Columns | None:
         scope = _Scope(parent, ctes)
         target = node.this
         listed = target.expressions if isinstance(target, exp.Schema) else []
@@ -314,17 +387,19 @@ class _Resolver:
         if node.expression is not None:
             self._nested(node.expression, _Scope(parent, ctes))
         conflict = node.args.get("conflict")
+        returning = replace(scope, sources=dict(scope.sources))
         if conflict is not None:
             scope.sources["excluded"] = source
             for column in conflict.args.get("conflict_keys") or []:
                 self._target_column(column, source, scope, Access.READ)
             self._assignments(conflict.expressions, source, scope)
             self._walk(conflict.args.get("where"), scope)
-        return self._returning(node, scope)
+        # "excluded" is not visible in RETURNING.
+        return self._returning(node, returning)
 
     def _update(
-        self, node: exp.Update, parent: _Scope | None, ctes: dict[str, set[str] | None]
-    ) -> set[str] | None:
+        self, node: exp.Update, parent: _Scope | None, ctes: dict[str, _Columns | None]
+    ) -> _Columns | None:
         scope = _Scope(parent, ctes)
         self._add_source(node.this, scope, Access.WRITE)
         target = next(iter(scope.sources.values()), _Source(None, None))
@@ -336,9 +411,30 @@ class _Resolver:
         self._walk(node.args.get("where"), scope)
         return self._returning(node, scope)
 
+    def _merge(
+        self, node: exp.Merge, parent: _Scope | None, ctes: dict[str, _Columns | None]
+    ) -> _Columns | None:
+        scope = _Scope(parent, ctes)
+        self._add_source(node.this, scope, Access.WRITE)
+        target = next(iter(scope.sources.values()), _Source(None, None))
+        self._add_source(node.args["using"], scope)
+        self._walk(node.args.get("on"), scope)
+        whens = node.args.get("whens")
+        for when in whens.expressions if whens is not None else []:
+            self._walk(when.args.get("condition"), scope)
+            action = when.args.get("then")
+            if isinstance(action, exp.Update):
+                self._assignments(action.expressions, target, scope)
+            elif isinstance(action, exp.Insert):
+                listed = action.this
+                for column in listed.expressions if isinstance(listed, exp.Expr) else []:
+                    self._target_column(column, target, scope, Access.WRITE)
+                self._walk(action.expression, scope)
+        return self._returning(node, scope)
+
     def _delete(
-        self, node: exp.Delete, parent: _Scope | None, ctes: dict[str, set[str] | None]
-    ) -> set[str] | None:
+        self, node: exp.Delete, parent: _Scope | None, ctes: dict[str, _Columns | None]
+    ) -> _Columns | None:
         scope = _Scope(parent, ctes)
         self._add_source(node.this, scope, Access.WRITE)
         using = node.args.get("using") or []
@@ -366,15 +462,15 @@ class _Resolver:
         if target.table is not None and name is not None:
             self._refer(column or node, target.table, name, access, "column of the written table")
 
-    def _returning(self, node: exp.Expr, scope: _Scope) -> set[str] | None:
+    def _returning(self, node: exp.Expr, scope: _Scope) -> _Columns | None:
         returning = node.args.get("returning")
         if returning is None:
-            return set()
-        names: set[str] = set()
+            return {}
+        names: _Columns = {}
         for item in returning.expressions:
             if item.is_star:
                 return self._expand_star(item, scope)
-            names.add(_output_name(item) or "")
+            names[_output_name(item) or ""] = None
             self._walk(item, scope)
         return names
 
@@ -416,10 +512,12 @@ class _Resolver:
                 found: list[exp.Expr]
                 if isinstance(item, exp.ColumnDef | exp.AlterColumn):
                     found = [item.this]
+                    # USING and GENERATED expressions can name other columns.
+                    found += [c.this for c in _own_nodes(item) if isinstance(c, exp.Column)]
                 elif isinstance(item, exp.Identifier):
                     found = [item]
                 else:
-                    found = [c.this for c in item.find_all(exp.Column)]
+                    found = _constraint_columns(item)
                 for column in found:
                     column_name = identifier_name(column)
                     self._refer(column, key, column_name, Access.DEFINE, "definition")
@@ -437,7 +535,6 @@ class _Resolver:
         node: object,
         scope: _Scope,
         *,
-        aliases: bool = False,
         access: Access = Access.READ,
     ) -> None:
         if not isinstance(node, exp.Expr):
@@ -448,14 +545,9 @@ class _Resolver:
             if isinstance(current, (exp.Query, _DML)):
                 self._query(current, scope, scope.ctes)
             elif isinstance(current, exp.Column):
-                if not (aliases and self._is_alias(current, scope)):
-                    self._column(current, scope, access)
+                self._column(current, scope, access)
             else:
                 stack.extend(current.iter_expressions(reverse=True))
-
-    @staticmethod
-    def _is_alias(column: exp.Column, scope: _Scope) -> bool:
-        return column.args.get("table") is None and identifier_name(column.this) in scope.aliases
 
     def _column(self, node: exp.Column, scope: _Scope, access: Access) -> None:
         name = identifier_name(node.this)
@@ -467,9 +559,11 @@ class _Resolver:
             schema = identifier_name(node.args.get("db"))
             while level is not None:
                 source = level.sources.get(qualifier)
+                if schema is not None:
+                    wanted = Database.key(schema, qualifier)
+                    source = next((s for s in level.sources.values() if s.table == wanted), None)
                 if source is not None:
-                    if source.table is not None:
-                        self._refer(node, source.table, name, access, f"qualified by {qualifier}")
+                    self._qualified(node, name, qualifier, source, access)
                     return
                 level = level.parent
             table = Database.key(schema, qualifier)
@@ -490,33 +584,56 @@ class _Resolver:
         elif tables:
             self._unresolved(node, f"column {name} is not in any table of the query")
 
+    def _qualified(
+        self, node: exp.Column, name: str, qualifier: str, source: _Source, access: Access
+    ) -> None:
+        if source.table is None:
+            origin = (source.columns or {}).get(name)
+            if origin is not None:
+                self._refer(node, origin, name, access, f"through SELECT * in {qualifier}")
+            return
+        if source.columns is not None and name not in source.columns:
+            resolution = f"qualified by {qualifier}, but the schema lacks this column"
+            self._refer(node, source.table, name, access, resolution, Confidence.LOW)
+            return
+        self._refer(node, source.table, name, access, f"qualified by {qualifier}")
+
     def _unqualified(self, node: exp.Column, name: str, scope: _Scope, access: Access) -> bool:
-        if name in scope.sources:
+        sources = list(scope.sources.values())
+        owners = [s for s in sources if s.columns is not None and name in s.columns]
+        if name in scope.sources and not owners:
             # A bare alias means the whole row.
             table = scope.sources[name].table
             if table is not None:
                 self._refer(node, table, ALL_COLUMNS, access, "whole row", Confidence.LOW)
             return True
-        sources = list(scope.sources.values())
-        owners = [s for s in sources if s.columns is not None and name in s.columns]
+        outer = scope.parent
         if owners:
             confidence = Confidence.HIGH if len(owners) == 1 else Confidence.LOW
             resolution = "only table with this column" if len(owners) == 1 else "ambiguous column"
         else:
             owners = [s for s in sources if s.columns is None]
             sole = len(sources) == 1
+            while owners and outer is not None:
+                # An outer table is known to have it, and an inner one might.
+                known = [s for s in outer.sources.values() if name in (s.columns or ())]
+                if known:
+                    owners, sole = owners + known, False
+                    break
+                outer = outer.parent
             confidence = Confidence.MEDIUM if sole else Confidence.LOW
             resolution = "only table in the query" if sole else "one of several possible tables"
         for source in owners:
-            if source.table is not None:
-                self._refer(node, source.table, name, access, resolution, confidence)
+            table = source.table or (source.columns or {}).get(name)
+            if table is not None:
+                self._refer(node, table, name, access, resolution, confidence)
         return bool(owners)
 
     # Output
 
-    def _columns(self, table: str) -> set[str] | None:
+    def _columns(self, table: str) -> _Columns | None:
         known = self.database.tables.get(table)
-        return set(known.columns) if known is not None and known.complete else None
+        return dict.fromkeys(known.columns) if known is not None and known.complete else None
 
     def _refer(
         self,
@@ -551,6 +668,29 @@ class _Resolver:
             if offset is not None:
                 return self.locate(offset)
         return self.locate(self.start)
+
+
+def _own_nodes(node: exp.Expr) -> Iterator[exp.Expr]:
+    """Everything under ``node`` except the far side of a foreign key."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        if not isinstance(current, exp.Reference):
+            stack.extend(current.iter_expressions(reverse=True))
+
+
+def _constraint_columns(node: exp.Expr) -> list[exp.Expr]:
+    found: list[exp.Expr] = []
+    for current in _own_nodes(node):
+        if isinstance(current, exp.Column):
+            found.append(current.this)
+        elif isinstance(current, exp.PrimaryKey | exp.ForeignKey):
+            found += [e for e in current.expressions if isinstance(e, exp.Identifier)]
+        elif isinstance(current, exp.UniqueColumnConstraint):
+            listed = current.this.expressions if isinstance(current.this, exp.Schema) else []
+            found += [e for e in listed if isinstance(e, exp.Identifier)]
+    return found
 
 
 def _output_name(projection: exp.Expr) -> str | None:

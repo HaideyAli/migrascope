@@ -203,3 +203,74 @@ def test_definitions() -> None:
         ("customers", "email", Access.DEFINE),
         ("orders", "total", Access.READ),
     }
+
+
+def test_merge() -> None:
+    result = scan(
+        "MERGE INTO customers c USING employees e ON c.id = e.id"
+        " WHEN MATCHED THEN UPDATE SET email = e.email"
+        " WHEN NOT MATCHED THEN INSERT (name) VALUES (e.manager_id)"
+    )
+    assert result.unresolved == []
+    writes = {(r.table, r.column) for r in result.references if r.access is Access.WRITE}
+    assert writes == {("customers", None), ("customers", "email"), ("customers", "name")}
+    reads = {(r.table, r.column) for r in result.references if r.access is Access.READ}
+    assert {("employees", "email"), ("employees", "manager_id")} <= reads
+
+
+def test_star_covers_every_table_even_after_an_unknown_one() -> None:
+    found = columns("SELECT * FROM mystery, customers")
+    assert found == [("customers", "*"), ("mystery", "*")]
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT x.email FROM (SELECT * FROM customers) x", ("customers", "email")),
+        ("WITH x AS (SELECT * FROM customers) SELECT email FROM x", ("customers", "email")),
+        (
+            "SELECT upper(name) AS total FROM orders, customers ORDER BY total + 1",
+            ("orders", "total"),
+        ),
+        ("SELECT lower(email) AS email FROM customers GROUP BY email", ("customers", "email")),
+        ("ALTER TABLE customers ADD CONSTRAINT u UNIQUE (email)", ("customers", "email")),
+        (
+            "ALTER TABLE customers ADD CONSTRAINT f FOREIGN KEY (team_id) REFERENCES orders (id)",
+            ("customers", "team_id"),
+        ),
+        ("COMMENT ON COLUMN customers.email IS 'x'", ("customers", "email")),
+        ("COPY customers (id, email) FROM stdin", ("customers", "email")),
+        ("SELECT 1 FROM customers NATURAL JOIN employees", ("employees", "email")),
+        ("SELECT 1 FROM customers JOIN mystery USING (email)", ("mystery", "email")),
+        (
+            "ALTER TABLE customers ALTER COLUMN email TYPE text USING name::text",
+            ("customers", "name"),
+        ),
+        ("SELECT a.t.x, b.t.x FROM a.t, b.t", ("b.t", "x")),
+    ],
+)
+def test_less_common_places_a_column_is_named(sql: str, expected: tuple[str, str]) -> None:
+    assert expected in columns(sql)
+
+
+def test_bare_order_by_can_mean_an_output_column() -> None:
+    assert columns("SELECT upper(name) AS total FROM customers, orders ORDER BY total") == [
+        ("customers", "name")
+    ]
+
+
+def test_column_the_schema_lacks_is_low_confidence() -> None:
+    found = [r for r in scan("SELECT c.gone FROM customers c").references if r.column == "gone"]
+    assert [r.confidence for r in found] == [Confidence.LOW]
+
+
+def test_correlated_column_with_an_unknown_inner_table_reports_both() -> None:
+    result = scan("SELECT 1 FROM orders WHERE EXISTS (SELECT 1 FROM mystery WHERE total = 1)")
+    found = {(r.table, r.confidence) for r in result.references if r.column == "total"}
+    assert found == {("mystery", Confidence.LOW), ("orders", Confidence.LOW)}
+
+
+def test_column_named_like_its_table() -> None:
+    database = Database({"status": Table({"status": Column()})})
+    found = scan_sql("SELECT status FROM status", "q.sql", database).references
+    assert [(r.column, r.confidence) for r in found if r.column] == [("status", Confidence.HIGH)]

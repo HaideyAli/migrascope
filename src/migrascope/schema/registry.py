@@ -24,6 +24,9 @@ type MigrationId = tuple[str, str]
 type _Current = Callable[[MigrationId], MigrationId]
 
 
+_USER_MODEL = re.compile(rb"^AUTH_USER_MODEL\b[^=\n]*=\s*['\"](\w+)\.\w+['\"]", re.MULTILINE)
+
+
 @dataclass(slots=True)
 class Links:
     """How one Django migration is ordered relative to others."""
@@ -31,6 +34,10 @@ class Links:
     dependencies: list[MigrationId] = field(default_factory=list)
     run_before: list[MigrationId] = field(default_factory=list)
     replaces: list[MigrationId] = field(default_factory=list)
+    # Depends on whichever model AUTH_USER_MODEL names.
+    needs_user_model: bool = False
+    # Some entry could not be read, so the order may be wrong.
+    incomplete: bool = False
 
 
 def read_links(source: bytes) -> Links:
@@ -55,10 +62,19 @@ def read_links(source: bytes) -> Links:
                 }.get(text(left))
                 if target is None:
                     continue
-                for item in children(constants.resolve(right)):
+                listed = constants.resolve(right)
+                if listed.type not in ("list", "tuple"):
+                    links.incomplete = True
+                    continue
+                for item in children(listed):
+                    if "swappable_dependency" in text(item):
+                        links.needs_user_model = True
+                        continue
                     pair = [constants.string(part) for part in children(item)]
                     if item.type == "tuple" and len(pair) == 2 and pair[0] and pair[1]:
                         target.append((pair[0].value, pair[1].value))
+                    else:
+                        links.incomplete = True
     return links
 
 
@@ -181,7 +197,14 @@ class Registry:
             key = current(original)
             if key not in needs:
                 continue
-            for wanted in link.dependencies:
+            if link.incomplete:
+                self._problem(found[key].path, "dependencies are partly computed")
+            wanted_links = list(link.dependencies)
+            if link.needs_user_model:
+                app = self._user_app()
+                if app is not None and app != key[0]:
+                    wanted_links.append((app, "__first__"))
+            for wanted in wanted_links:
                 for target in self._targets(wanted, ends, found, current):
                     needs[key].add(target)
                 if wanted[0] in ends and not self._targets(wanted, ends, found, current):
@@ -192,6 +215,16 @@ class Registry:
         for key, wanted_keys in needs.items():
             wanted_keys.discard(key)
         return [found[key].path for key in self._topological(needs, found)]
+
+    def _user_app(self) -> str | None:
+        """The app that owns AUTH_USER_MODEL, if any settings file sets it to a literal."""
+        for path in sorted(self._files):
+            source = self._files[path]
+            if path.endswith(".py") and b"AUTH_USER_MODEL" in source:
+                found = _USER_MODEL.search(source)
+                if found is not None:
+                    return found[1].decode()
+        return None
 
     @staticmethod
     def _targets(

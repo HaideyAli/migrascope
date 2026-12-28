@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import warnings
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -211,6 +212,101 @@ class Constants:
         if node is None:
             return None
         return {"true": True, "false": False}.get(self.resolve(node).type)
+
+
+@dataclass(frozen=True, slots=True)
+class Template:
+    """A string built from literals and values that may not be known."""
+
+    value: str
+    # (offset in value, source line, whether newlines in the value follow the source)
+    pieces: tuple[tuple[int, int, bool], ...]
+    dynamic: bool
+
+    def line_of(self, offset: int) -> int:
+        start, source_line, follows = self.pieces[0]
+        for piece in self.pieces:
+            if piece[0] > offset:
+                break
+            start, source_line, follows = piece
+        return source_line + (self.value.count("\n", start, offset) if follows else 0)
+
+
+# Reads as an identifier in SQL, so the text around an unknown value still parses.
+PLACEHOLDER = "dynamic__value"
+
+
+def template(constants: Constants, node: Node, *, braces: bool = False) -> Template | None:
+    """The text of a string expression, with unknown parts replaced by PLACEHOLDER.
+
+    ``braces`` treats ``{}`` in plain strings as a placeholder, for text passed to format().
+    """
+    pieces: list[tuple[int, int, bool]] = []
+    parts: list[str] = []
+    dynamic = False
+    length = 0
+
+    def add(value: str, source_line: int, follows: bool) -> None:
+        nonlocal length
+        pieces.append((length, source_line, follows))
+        parts.append(value)
+        length += len(value)
+
+    def visit(current: Node, depth: int) -> bool:
+        nonlocal dynamic
+        current = constants.resolve(current)
+        if depth > 30:
+            return False
+        if current.type == "string":
+            literal = constants.string(current)
+            if literal is not None:
+                value = literal.value
+                if braces and "{" in value:
+                    value = re.sub(r"\{[^{}\n]*\}", PLACEHOLDER, value)
+                    dynamic = True
+                add(value, literal.line, literal.follows_source)
+                return True
+            if not any(c.type == "interpolation" for c in current.named_children):
+                return False
+            for child in current.named_children:
+                if child.type == "string_content":
+                    add(text(child).replace("{{", "{").replace("}}", "}"), line(child), True)
+                elif child.type == "interpolation":
+                    inner = child.child_by_field_name("expression")
+                    known = constants.string(inner)
+                    dynamic = dynamic or known is None
+                    add(known.value if known else PLACEHOLDER, line(child), False)
+            return True
+        if current.type == "concatenated_string":
+            return all([visit(child, depth + 1) for child in children(current)])
+        if current.type == "binary_operator":
+            operator = current.child_by_field_name("operator")
+            left = current.child_by_field_name("left")
+            right = current.child_by_field_name("right")
+            if operator is None or left is None or right is None:
+                return False
+            if text(operator) == "%":
+                return visit(left, depth + 1)
+            if text(operator) == "+":
+                start = length
+                if not visit(left, depth + 1):
+                    if length != start or not _has_string(right):
+                        return False
+                    dynamic = True
+                    add(PLACEHOLDER, line(left), False)
+                if not visit(right, depth + 1):
+                    dynamic = True
+                    add(PLACEHOLDER, line(right), False)
+                return True
+        return False
+
+    if not visit(node, 0) or not pieces:
+        return None
+    return Template("".join(parts), tuple(pieces), dynamic)
+
+
+def _has_string(node: Node) -> bool:
+    return any(n.type == "string" for n in walk(node))
 
 
 def _base(node: Node) -> Node:

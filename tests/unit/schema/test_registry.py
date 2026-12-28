@@ -146,7 +146,6 @@ def test_split_operations_let_models_and_database_differ() -> None:
     ("operation", "expected"),
     [
         ("RenameField('post', 'tags', 'labels')", "blog_post_labels"),
-        ("RenameModel('Post', 'Entry')", "blog_entry_tags"),
         ("AlterModelTable('post', 'posts')", "posts_tags"),
         ("RemoveField('post', 'tags')", None),
     ],
@@ -188,3 +187,92 @@ def test_new_change_reports_database_scope_for_raw_sql() -> None:
         "EmailField",
         "TEXT",
     )
+
+
+def blog(*operations: str) -> Registry:
+    return Registry({"blog/migrations/0001_a.py": django(*operations)})
+
+
+def test_renaming_a_model_renames_the_columns_that_point_at_it() -> None:
+    registry = blog(
+        "CreateModel('Tag', fields=[('id', models.AutoField(primary_key=True))])",
+        "CreateModel('Post', fields=[('tags', models.ManyToManyField('blog.Tag')),"
+        " ('related', models.ManyToManyField('self'))])",
+        "RenameModel('Post', 'Entry')",
+        "RenameModel('Tag', 'Label')",
+    )
+    found = tables(registry)
+    assert found["blog_entry_tags"] == ["entry_id", "id", "label_id"]
+    assert found["blog_entry_related"] == ["from_entry_id", "id", "to_entry_id"]
+
+
+def test_join_table_keeps_an_explicit_name() -> None:
+    field = "('tags', models.ManyToManyField('blog.Tag', db_table='post_tag'))"
+    assert "post_tag" in tables(blog(f"CreateModel('Post', fields=[{field}])"))
+
+
+def test_deleting_a_model_deletes_its_join_tables() -> None:
+    field = "('tags', models.ManyToManyField('blog.Tag'))"
+    registry = blog(f"CreateModel('Post', fields=[{field}])", "DeleteModel('Post')")
+    assert tables(registry) == {}
+
+
+def test_loosened_columns_become_nullable() -> None:
+    registry = blog(
+        "CreateModel('Post', fields=[('title', models.TextField())])",
+        "AlterField('post', 'title', models.TextField(null=True))",
+    )
+    assert registry.snapshot().database.tables["blog_post"].columns["title"].nullable is True
+    sql = b"CREATE TABLE t (a int NOT NULL); ALTER TABLE t ALTER COLUMN a DROP NOT NULL;"
+    registry = Registry({"db/migrations/1_a.sql": sql})
+    assert registry.snapshot().database.tables["t"].columns["a"].nullable is True
+
+
+def test_serial_columns_are_required() -> None:
+    sql = b"CREATE TABLE t (a serial, b int GENERATED ALWAYS AS IDENTITY, c int);"
+    columns = Registry({"db/migrations/1_a.sql": sql}).snapshot().database.tables["t"].columns
+    assert [columns[c].nullable for c in "abc"] == [False, False, True]
+
+
+def test_adding_an_existing_column_changes_nothing() -> None:
+    sql = b"CREATE TABLE t (a int NOT NULL); ALTER TABLE t ADD COLUMN IF NOT EXISTS a text;"
+    column = Registry({"db/migrations/1_a.sql": sql}).snapshot().database.tables["t"].columns["a"]
+    assert (column.type, column.nullable) == ("INT", False)
+
+
+@pytest.mark.parametrize("marker", ["-- +goose Down", "-- migrate:down", "-- +migrate Down"])
+def test_undo_section_is_not_applied(marker: str) -> None:
+    sql = f"CREATE TABLE t (a int);\n{marker}\nDROP TABLE t;\n".encode()
+    assert tables(Registry({"db/migrations/1_a.sql": sql})) == {"t": ["a"]}
+
+
+def test_database_half_sees_its_own_earlier_operations() -> None:
+    registry = blog(
+        "CreateModel('Post', fields=[('title', models.TextField())])",
+        "SeparateDatabaseAndState(database_operations=["
+        "migrations.RenameField('post', 'title', 'name'),"
+        " migrations.RenameField('post', 'name', 'label')])",
+    )
+    assert tables(registry)["blog_post"] == ["label"]
+    assert "title" in registry.snapshot().models["blog", "post"].fields
+
+
+def test_swappable_dependency_orders_the_user_app_first() -> None:
+    user = "CreateModel('User', fields=[('id', models.AutoField(primary_key=True))])"
+    registry = Registry(
+        {
+            "proj/settings.py": b"AUTH_USER_MODEL = 'users.User'\n",
+            "a/migrations/0001_a.py": django(
+                after="migrations.swappable_dependency(settings.AUTH_USER_MODEL)"
+            ),
+            "users/migrations/0001_a.py": django(user),
+        }
+    )
+    assert registry.versions == ["users/migrations/0001_a.py", "a/migrations/0001_a.py"]
+
+
+def test_computed_dependencies_are_reported() -> None:
+    source = (
+        b"class Migration(migrations.Migration):\n    dependencies = find()\n    operations = []\n"
+    )
+    assert Registry({"a/migrations/0001_a.py": source}).problems

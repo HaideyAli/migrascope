@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterator
 
 from sqlglot import exp
@@ -23,6 +24,10 @@ from migrascope.schema.state import Column, Database, Table
 
 # SQLGlot warns whenever it falls back to Command. Those become Unresolved records here.
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
+
+_DOWN_SECTION = re.compile(
+    r"^[ \t]*--[ \t]*(?:\+goose|\+migrate|migrate:)[ \t]*down\b", re.IGNORECASE | re.MULTILINE
+)
 
 type _LineMapper = Callable[[int], Location]
 
@@ -65,6 +70,10 @@ def parse_sql(
     ``database`` is updated in place with every change that could be read.
     """
     result = ParsedMigration(path)
+    # Tools such as goose and dbmate keep the undo script in the same file.
+    undo = _DOWN_SECTION.search(sql)
+    if undo is not None:
+        sql = sql[: undo.start()]
     dialect = Postgres()
 
     def at(line: int) -> Location:
@@ -128,6 +137,17 @@ def _forbids_null(kind: object) -> bool:
     return isinstance(kind, exp.PrimaryKeyColumnConstraint)
 
 
+def _never_null(kinds: list[object], type_name: str | None) -> bool:
+    """Serial and identity columns are NOT NULL without saying so."""
+    return type_name in _AUTO_TYPES or any(
+        _forbids_null(k) or isinstance(k, exp.GeneratedAsIdentityColumnConstraint) for k in kinds
+    )
+
+
+def _schema(table: exp.Expr) -> str | None:
+    return identifier_name(table.args.get("db"))
+
+
 def _is_null(node: exp.Expr) -> bool:
     while isinstance(node, exp.Cast | exp.Paren):
         node = node.this
@@ -182,7 +202,9 @@ class _Statement:
                 dtype = item.args.get("kind")
                 created.columns[identifier_name(item.this) or ""] = Column(
                     dtype.sql(dialect="postgres") if dtype is not None else None,
-                    not any(_forbids_null(k) for k in kinds),
+                    not _never_null(
+                        kinds, dtype.sql(dialect="postgres").upper() if dtype is not None else None
+                    ),
                 )
             elif isinstance(item, exp.LikeProperty):
                 created.complete = False
@@ -257,12 +279,22 @@ class _Statement:
             )
         # allow_null is False for SET NOT NULL and absent when nullability is untouched.
         # DROP NOT NULL also sets drop=True, which does not mean the column is dropped.
+        elif action.args.get("allow_null") is True:
+            # Not a tracked change, but the snapshot has to show it.
+            known = self.database.find(_schema(table), identifier_name(table.this) or "")
+            if known is not None and column in known.columns:
+                known.columns[column].nullable = True
+            self._ignored("ALTER COLUMN")
         elif action.args.get("allow_null") is False:
             self._change(Operation.SET_NOT_NULL, action.this, table, column=column)
         else:
             self._ignored("ALTER COLUMN")
 
     def _add_column(self, table: exp.Expr, column: exp.ColumnDef) -> None:
+        known = self.database.find(_schema(table), identifier_name(table.this) or "")
+        if column.args.get("exists") and known and identifier_name(column.this) in known.columns:
+            self._ignored("ADD COLUMN IF NOT EXISTS")
+            return
         kinds = [c.args.get("kind") for c in column.args.get("constraints") or []]
         dtype = column.args.get("kind")
         type_name = dtype.sql(dialect="postgres").upper() if dtype is not None else None
@@ -280,7 +312,7 @@ class _Statement:
             table,
             column=identifier_name(column.this),
             new_type=dtype.sql(dialect="postgres") if dtype is not None else None,
-            nullable=not required,
+            nullable=not required and not _never_null(kinds, type_name),
         )
 
     def _drop(self, node: exp.Drop) -> None:
