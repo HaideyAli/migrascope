@@ -76,6 +76,9 @@ def select(case: Case, report: Report) -> Result:
             continue
         result.found = True
         for finding in change.findings:
+            # Findings about the migration itself are not lines of application code.
+            if finding.reference is None:
+                continue
             place = finding.location
             made_by = Prediction(place.file, place.line, finding.message, finding.confidence.value)
             if finding.status is Status.BREAKING:

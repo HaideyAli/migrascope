@@ -45,8 +45,8 @@ def read_commit(repo: Path, commit: str) -> dict[str, bytes]:
     blobs = []
     for entry in git(repo, "ls-tree", "-r", "-z", "--full-tree", commit).split(b"\0"):
         details, _, name = entry.partition(b"\t")
-        # Mode 120000 is a symbolic link, whose content is only a path.
-        if name.endswith((b".py", b".sql")) and not details.startswith(b"120000"):
+        # Leaves out symbolic links (120000), whose content is only a path, and submodules.
+        if name.endswith((b".py", b".sql")) and details.startswith(b"100"):
             blobs.append((name.decode("utf-8", errors="replace"), details.split()[2]))
     batch = git(repo, "cat-file", "--batch", data=b"".join(sha + b"\n" for _, sha in blobs))
     files = {}

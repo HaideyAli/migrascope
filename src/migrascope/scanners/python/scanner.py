@@ -576,6 +576,26 @@ class _Visitor:
             return self._module_value(symbol)
         return (Named(symbol),)
 
+    def _removed(self, dotted: str) -> Types:
+        """A model that its module no longer defines."""
+        model = self.index.removed_class(dotted)
+        return (ModelClass(model.key),) if model is not None else UNKNOWN
+
+    def _resolve(self, name: str) -> Types:
+        symbol = self.project.resolve(self.module, name)
+        if symbol is not None or not self.index.removed:
+            return self._named(symbol)
+        owner, _, last = name.rpartition(".")
+        if owner:
+            module = self.project.resolve(self.module, owner)
+            sources = [module.name] if module is not None and module.node is None else []
+        else:
+            sources = self.module.stars
+        for source in sources:
+            if removed := self._removed(f"{source}.{last}"):
+                return removed
+        return UNKNOWN
+
     def _module_value(self, symbol: Symbol) -> Types:
         assert symbol.module is not None and symbol.node is not None
         visitor = _Visitor(self.scanner, symbol.module, silent=True, depth=self.depth + 1)
@@ -957,7 +977,7 @@ class _Visitor:
         name = text(node)
         types = self._lookup(name)
         if types is None:
-            types = self._named(self.project.resolve(self.module, name))
+            types = self._resolve(name)
         for found in types:
             if isinstance(found, ModelClass) and name != "cls":
                 self._model_reference(node, found, "model class")
@@ -1050,7 +1070,10 @@ class _Visitor:
         if isinstance(owner, Named):
             if owner.symbol.is_function:
                 return UNKNOWN
-            return self._named(self.project.attribute(owner.symbol, name))
+            found = self.project.attribute(owner.symbol, name)
+            if found is None and owner.symbol.node is None:
+                return self._removed(f"{owner.symbol.name}.{name}")
+            return self._named(found)
         return UNKNOWN
 
     def _replaced(self, owner: ModelKey, name: str, item: ModelField) -> bool:
@@ -1731,7 +1754,11 @@ class _Visitor:
     ) -> None:
         """Strings that name fields, alone or inside lists, tuples and dictionaries."""
         node = self.module.constants.resolve(node)
-        if node.type in ("string", "concatenated_string"):
+        imported = self._imported_strings(node)
+        if imported is not None:
+            for name in imported:
+                self._lookup_path(node, name, access, resolution, missing=missing)
+        elif node.type in ("string", "concatenated_string"):
             value = self.module.constants.string(node)
             if value is not None:
                 self._lookup_path(node, value.value, access, resolution, missing=missing)
@@ -1807,6 +1834,27 @@ class _Visitor:
 
     # SQL
 
+    def _imported_strings(self, node: Node) -> list[str] | None:
+        """What a constant from another module holds, if it is a string or a list of them."""
+        if node.type not in ("identifier", "attribute") or not self.scanner.features.constants:
+            return None
+        name = text(node)
+        if not re.fullmatch(r"[\w.]+", name) or self._lookup(name.partition(".")[0]) is not None:
+            return None
+        symbol = self.project.resolve(self.module, name)
+        if symbol is None or symbol.module in (None, self.module) or symbol.node is None:
+            return None
+        if symbol.node.type != "assignment" or symbol.module is None:
+            return None
+        constants = symbol.module.constants
+        value = constants.value(symbol.name.rpartition(".")[2])
+        if value is None:
+            return None
+        parts = children(value) if value.type in ("list", "tuple", "set") else [value]
+        found = [constants.string(part) for part in parts]
+        known = [item.value for item in found if item is not None]
+        return known if len(known) == len(found) else None
+
     def _execute(self, node: Node, args: Arguments, name: str) -> bool:
         """A call that runs SQL. False if this is some other method of the same name."""
         if not args.positional and "sql" not in args.keyword and "query" not in args.keyword:
@@ -1833,7 +1881,8 @@ class _Visitor:
                     self.visit(value)
             return name != "raw"
         built = resolved.type == "call" and re.match(r"(?:\w+\.)?SQL\(", text(resolved))
-        if runs_sql and not built:
+        # A string defined in another module is read, and reported, over there.
+        if runs_sql and not built and self._imported_strings(resolved) is None:
             self._cannot(sql, "SQL text is computed", name)
         return False
 
@@ -1972,7 +2021,7 @@ class _Visitor:
         first, _, rest = name.partition(".")
         local = self._lookup(first)
         if local is None:
-            return self._named(self.project.resolve(self.module, name))
+            return self._resolve(name)
         for part in rest.split(".") if rest else []:
             local = union(
                 *(

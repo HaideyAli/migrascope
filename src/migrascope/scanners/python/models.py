@@ -31,6 +31,7 @@ _CLASS = re.compile(rb"^[ \t]*class[ \t]+(\w+)[ \t]*\(([^)]*)\)", re.MULTILINE)
 _ALIAS = re.compile(rb"\b(\w+)[ \t]+as[ \t]+(\w+)")
 _USER_MODEL = re.compile(rb"^[ \t]*AUTH_USER_MODEL\b[^=\n]*=", re.MULTILINE)
 _FIELD_CLASS = re.compile(r"\w*(?:Field|ForeignKey|ParentalKey)|TaggableManager")
+_DEFAULTS = {"default", "db_default", "auto_now", "auto_now_add", "auto_created"}
 # Third-party bases that supply columns the project's own code never spells out.
 _KNOWN_BASES = {
     "AbstractBaseUser": ("password", "last_login"),
@@ -68,6 +69,10 @@ class ModelField:
     assumed: bool = False
     # Gone from the code, but remembered so that remaining uses can be found.
     removed: bool = False
+    # Field class as written, such as "CharField".
+    kind: str = ""
+    # The model supplies a value of its own when a row is created without one.
+    has_default: bool = False
     # Real fields behind a composite such as MoneyField(amount_field="price_amount").
     parts: tuple[str, ...] = ()
 
@@ -497,6 +502,8 @@ class ModelIndex:
                 column=None if parts else column,
                 assumed=assumed,
                 parts=parts,
+                kind=kind,
+                has_default=args.has_splat or not _DEFAULTS.isdisjoint(args.keyword),
                 file=symbol.module.path,
                 line=line(node),
                 target=parsed.target,

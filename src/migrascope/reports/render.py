@@ -80,7 +80,7 @@ def to_text(report: Report, sources: Mapping[str, bytes]) -> str:
             lines += ["", "  A safer way"]
             lines += [f"    {n}. {step}" for n, step in enumerate(change.safe_path, 1)]
     lines += _unread_text(report)
-    return "\n".join(lines) + "\n"
+    return "\n".join(map(_plain, lines)) + "\n"
 
 
 def to_markdown(report: Report, sources: Mapping[str, bytes]) -> str:
@@ -91,7 +91,7 @@ def to_markdown(report: Report, sources: Mapping[str, bytes]) -> str:
             "",
             f"### {_escape(describe(change.label, change.change))}",
             "",
-            f"`{where.file}:{where.line}`",
+            _code_cell(f"{where.file}:{where.line}"),
         ]
         for status, findings in _grouped(change):
             shown = _SHOWN.get(status, _SHOWN_BY_DEFAULT)
@@ -109,7 +109,7 @@ def to_markdown(report: Report, sources: Mapping[str, bytes]) -> str:
             for finding in findings[:shown]:
                 code = "" if status is Status.DEPLOY_ORDER_RISK else _code(sources, finding)
                 cells = [
-                    f"`{_place(finding)}`",
+                    _code_cell(_place(finding)),
                     _code_cell(code),
                     _escape(finding.message),
                     finding.severity,
@@ -122,7 +122,7 @@ def to_markdown(report: Report, sources: Mapping[str, bytes]) -> str:
             lines += ["", "<details><summary>A safer way to make this change</summary>", ""]
             lines += [f"{n}. {_escape(step)}" for n, step in enumerate(change.safe_path, 1)]
             lines += ["", "</details>"]
-    if report.unread_migrations or report.unread_code:
+    if report.unread_migrations or report.unread_code or report.files_skipped:
         lines += ["", "<details><summary>What could not be checked</summary>", ""]
         lines += [f"- {_escape(line.strip())}" for line in _unread_text(report) if line.strip()]
         lines += ["", "</details>"]
@@ -155,13 +155,14 @@ def to_json(report: Report) -> str:
         "unread_migrations": [asdict(item) for item in report.unread_migrations],
         "unread_code": [asdict(item) for item in report.unread_code],
         "files_scanned": report.files_scanned,
+        "files_skipped": report.files_skipped,
     }
     return json.dumps(data, indent=2) + "\n"
 
 
 def to_annotations(report: Report) -> str:
     """Workflow commands that GitHub shows next to the lines of a pull request."""
-    found = [f for f in report.findings if f.status is not Status.RESOLVED]
+    found = [f for f in report.findings if f.status is not Status.RESOLVED and not f.repeated]
     lines = []
     for finding in _sorted(found)[:_MAX_ANNOTATIONS]:
         severe = finding.status is Status.BREAKING and finding.severity is not Severity.LOW
@@ -207,7 +208,7 @@ def _sorted(findings: list[Finding]) -> list[Finding]:
 
 
 def _grouped(change: ChangeReport) -> list[tuple[Status, list[Finding]]]:
-    findings = _sorted(change.findings)
+    findings = _sorted([f for f in change.findings if not f.repeated])
     groups = [(status, [f for f in findings if f.status is status]) for status in _ORDER]
     return [(status, group) for status, group in groups if group]
 
@@ -226,11 +227,23 @@ def _unread_text(report: Report) -> list[str]:
             ]
             if len(items) > _SHOWN_UNREAD:
                 lines.append(f"  and {len(items) - _SHOWN_UNREAD} more (--format json lists all)")
+    if report.files_skipped:
+        lines += [
+            "",
+            f"Read {_count(report.files_scanned, 'file')}. {report.files_skipped} more never "
+            "mention a changed name and were skipped, so a name built at run time there would be "
+            "missed.",
+        ]
     return lines
 
 
 def _place(finding: Finding) -> str:
-    return f"{finding.location.file}:{finding.location.line}"
+    return f"{_plain(finding.location.file)}:{finding.location.line}"
+
+
+def _plain(text: str) -> str:
+    """Names in the analyzed project may hold line breaks, which could forge output lines."""
+    return "".join(c if c.isprintable() else "?" for c in text)
 
 
 def _code(sources: Mapping[str, bytes], finding: Finding) -> str:
@@ -257,6 +270,7 @@ def _code_cell(code: str) -> str:
     if not code:
         return ""
     # A code span ends at the first run of backticks as long as the one that opened it.
+    code = _plain(code)
     fence = "`" * (max((len(run) for run in _runs(code)), default=0) + 1)
     return f"{fence} {code.replace('|', chr(92) + '|')} {fence}"
 

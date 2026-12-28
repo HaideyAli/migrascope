@@ -16,7 +16,7 @@ from migrascope.core.types import (
     Scope,
     Unresolved,
 )
-from migrascope.migrations.fields import AUTO_FIELDS, read_field
+from migrascope.migrations.fields import read_field
 from migrascope.migrations.python_source import (
     Arguments,
     Constants,
@@ -322,7 +322,7 @@ class _Reader:
         columns = {}
         for field in model.fields.values():
             if field.column is not None:
-                columns[field.column] = Column(field.type, field.nullable)
+                columns[field.column] = Column(field.type, field.nullable, field.filled)
             elif field.many_to_many:
                 self._create_join_table(name, model.table, field)
         self.state.database.tables[model.table] = Table(columns, complete=model.complete)
@@ -339,7 +339,7 @@ class _Reader:
             ends = [f"{source}_id", f"{target}_id"]
         # A target such as settings.AUTH_USER_MODEL hides one of the column names.
         known = target not in ("", "auth_user_model")
-        columns = {"id": Column("AutoField", False)}
+        columns = {"id": Column("AutoField", False, filled=True)}
         columns.update({end: Column("ForeignKey", False) for end in ends})
         self.state.database.tables[name] = Table(columns, complete=known)
 
@@ -545,7 +545,7 @@ class _Reader:
             return
         previous = self._known_field(model, name)
         new = read_field(name, definition, self.constants)
-        options = arguments(definition)
+        arguments(definition)
         table, assumed = self._table(model)
         if new.assumed:
             assumed += ("column",)
@@ -576,6 +576,7 @@ class _Reader:
             if old_column is not None:
                 # Loosening a column is not a tracked change, but the snapshot has to show it.
                 old_column.nullable = new.nullable
+                old_column.filled = new.filled
         if new.many_to_many:
             # Stored in a join table, so the model's own table gains no column.
             if operation == "AddField" and scope is not Scope.STATE and table:
@@ -588,12 +589,7 @@ class _Reader:
         if operation == "AddField":
             # Django drops a Python-level default right after backfilling, so an INSERT that
             # omits the column still fails. Only db_default stays in the database.
-            filled = (
-                "db_default" in options.keyword
-                or new.type in AUTO_FIELDS
-                or new.type == "GeneratedField"
-            )
-            optional = nullable or filled
+            optional = nullable or new.filled
             emit(Operation.ADD_OPTIONAL_COLUMN if optional else Operation.ADD_REQUIRED_COLUMN)
             return
         if previous is not None and previous.column and previous.column != new.column:

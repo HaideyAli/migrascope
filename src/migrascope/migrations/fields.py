@@ -51,6 +51,7 @@ def read_field(name: str, node: Node, constants: Constants) -> Field:
         return Field(column=name, assumed=True)
     kind, _ = callee(node)
     args = arguments(node)
+    related = constants.string(args.keyword.get("related_name"))
     if kind in MANY_TO_MANY:
         through = args.keyword.get("through")
         named = constants.string(args.keyword.get("db_table"))
@@ -60,6 +61,7 @@ def read_field(name: str, node: Node, constants: Constants) -> Field:
             type=kind,
             many_to_many=True,
             target=_target(args, constants),
+            related_name=related.value if related is not None else None,
             join_table=(named.value if named else default) if through is None else None,
         )
     # Subclasses such as TreeForeignKey keep the parent's column naming.
@@ -80,6 +82,8 @@ def read_field(name: str, node: Node, constants: Constants) -> Field:
         explicit=explicit,
         assumed=assumed,
         target=_target(args, constants) if relation else None,
+        related_name=related.value if related is not None else None,
+        filled="db_default" in args.keyword or kind in AUTO_FIELDS or kind == "GeneratedField",
     )
 
 

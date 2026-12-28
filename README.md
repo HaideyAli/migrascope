@@ -97,7 +97,9 @@ Severity says how bad the outcome is, and confidence says how sure Migrascope is
 
 - Only Django and PostgreSQL are supported.
 - Types are followed through simple code only. A value that passes through a container, a third-party library or dynamic code often has an unknown type. Uses on such values are reported with low confidence.
-- Field names computed at run time cannot be checked. The report lists the places where this happens.
+- Field names computed at run time cannot be checked. The report lists the places where this happens in the files it reads. Files that never mention a changed name are skipped, and the report says how many.
+- Migrations are only read from folders named `migrations`. SQL migrations kept elsewhere, such as `db/migrate/`, are not seen.
+- Two Django projects in one repository that share app names are treated as one.
 - Templates, JavaScript and API clients are not read.
 - `RunPython` functions and custom migration operations are not interpreted. The report says so when a migration has one.
 - An empty report is not proof that a migration is safe.

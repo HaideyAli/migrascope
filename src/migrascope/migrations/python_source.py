@@ -164,7 +164,7 @@ class Constants:
             if name_node is not None:
                 self._uncertain.add(text(name_node))
 
-    def _value(self, name: str) -> Node | None:
+    def value(self, name: str) -> Node | None:
         if name in self._uncertain or not self._follow_names:
             return None
         return self._values.get(name)
@@ -176,7 +176,7 @@ class Constants:
                 node = children(node)[0]
             elif node.type == "identifier" and text(node) not in seen:
                 seen.add(text(node))
-                target = self._value(text(node))
+                target = self.value(text(node))
                 if target is None:
                     return node
                 node = target

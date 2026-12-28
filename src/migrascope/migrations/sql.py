@@ -54,6 +54,13 @@ _HARMLESS = (
 )
 _HARMLESS_DROPS = {"INDEX", "CONSTRAINT"}
 
+# Constraints that give a column a value when an INSERT leaves it out.
+_FILLED = (
+    exp.DefaultColumnConstraint,
+    exp.GeneratedAsIdentityColumnConstraint,
+    exp.ComputedColumnConstraint,
+)
+
 
 def parse_sql(
     sql: str,
@@ -205,6 +212,8 @@ class _Statement:
                     not _never_null(
                         kinds, dtype.sql(dialect="postgres").upper() if dtype is not None else None
                     ),
+                    filled=any(isinstance(kind, _FILLED) for kind in kinds)
+                    or (dtype is not None and "SERIAL" in dtype.sql(dialect="postgres").upper()),
                 )
             elif isinstance(item, exp.LikeProperty):
                 created.complete = False

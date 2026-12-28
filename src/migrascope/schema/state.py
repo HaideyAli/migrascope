@@ -16,6 +16,13 @@ class Column:
     type: str | None = None
     # None when the migration does not say.
     nullable: bool | None = None
+    # The database fills it in when an INSERT leaves it out.
+    filled: bool = False
+
+    @property
+    def required(self) -> bool:
+        """Whether an INSERT that omits it is known to fail."""
+        return self.nullable is False and not self.filled
 
 
 @dataclass(slots=True)
@@ -62,7 +69,8 @@ class Database:
             case Operation.SET_NOT_NULL:
                 columns.setdefault(change.column, Column()).nullable = False
             case Operation.ADD_REQUIRED_COLUMN | Operation.ADD_OPTIONAL_COLUMN:
-                columns[change.column] = Column(change.new_type, nullable)
+                optional = change.operation is Operation.ADD_OPTIONAL_COLUMN
+                columns[change.column] = Column(change.new_type, nullable, filled=optional)
 
 
 @dataclass(slots=True)
@@ -77,6 +85,9 @@ class Field:
     assumed: bool = False
     # Related model as written in the migration, such as "shop.Customer".
     target: str | None = None
+    related_name: str | None = None
+    # The database fills it in when an INSERT leaves it out.
+    filled: bool = False
     # Join table Django creates for a many-to-many field without a through model.
     join_table: str | None = None
 

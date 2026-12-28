@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import traceback
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -38,6 +39,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return result
     except (UsageError, GitError, ConfigError) as error:
         print(f"migrascope: {error}", file=sys.stderr)
+        return 2
+    except Exception:
+        # Exit code 1 means a migration breaks something, so a crash must not look like that.
+        traceback.print_exc()
+        print("migrascope: internal error, nothing was checked", file=sys.stderr)
         return 2
 
 

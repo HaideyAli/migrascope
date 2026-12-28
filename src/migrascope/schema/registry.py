@@ -114,6 +114,8 @@ class Registry:
         self._files = files
         self._labels: dict[str, str] = {}
         self.problems: list[Unresolved] = []
+        # Migrations that a squashed one stands in for.
+        self.replaced: set[MigrationId] = set()
         self.versions: list[str] = [*self._sql_order(), *self._django_order()]
         self._latest: ProjectState | None = None
 
@@ -177,6 +179,7 @@ class Registry:
         for key, link in links.items():
             for old in link.replaces:
                 stand_in[old] = key
+        self.replaced = set(stand_in)
 
         def current(key: MigrationId) -> MigrationId:
             seen = set()

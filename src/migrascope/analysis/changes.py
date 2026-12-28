@@ -10,6 +10,7 @@ from migrascope.core.types import (
     Operation,
     ParsedMigration,
     Reference,
+    ReferenceKind,
     SchemaChange,
     Scope,
 )
@@ -36,11 +37,21 @@ class Target:
     # Every name the table and model have had, original first.
     tables: list[str] = field(default_factory=list)
     models: list[str] = field(default_factory=list)
+    # Join tables of many-to-many fields that disappear along with the field or model.
+    join_tables: list[str] = field(default_factory=list)
     column: str | None = None
     field: str | None = None
     # Whether SQL, and Django code, can no longer use the old name once all migrations ran.
     gone_from_database: bool = False
     gone_from_state: bool = False
+    # The old name exists again, but now stands for something else.
+    reused: bool = False
+    # Name of the table before the new migrations.
+    original_table: str | None = None
+    # Whether an INSERT had to set the column before the new migrations. None if unknown.
+    was_required: bool | None = None
+    # Django stops tracking the column, but the database still demands a value for it.
+    left_required: bool = False
 
     @property
     def removes_a_name(self) -> bool:
@@ -53,7 +64,7 @@ class Target:
     @property
     def label(self) -> str:
         """The changed thing, by its original name."""
-        base = self.tables[0] if self.tables else (self.models[0] if self.models else ANY_TABLE)
+        base = self.original_table or (self.models[0] if self.models else ANY_TABLE)
         return f"{base}.{self.column or self.field}" if self.is_column else base
 
     @property
@@ -63,13 +74,18 @@ class Target:
     def is_used_by(self, reference: Reference) -> bool:
         """Whether ``reference`` names what this change takes away or alters."""
         in_database = self.gone_from_database or not self.removes_a_name
-        in_state = self.gone_from_state or not self.removes_a_name
+        # SQL never sees Django's names, only the database's.
+        in_state = (self.gone_from_state or not self.removes_a_name) and (
+            reference.kind is not ReferenceKind.SQL
+        )
+        if in_database and reference.table in self.join_tables:
+            return True
         if not self.is_column:
             return (in_database and reference.table in self.tables) or (
                 in_state and self._same_model(reference)
             )
         same_column = self.column is not None and reference.column == self.column
-        if in_database and same_column and reference.table in self.tables:
+        if in_database and same_column and reference.table in (*self.tables, ANY_TABLE):
             return True
         if in_state and self.field is not None and reference.field == self.field:
             return reference.table == ANY_TABLE or self._same_model(reference)
@@ -88,6 +104,13 @@ class _Names:
 
     def of(self, scope: Any, name: str) -> list[str]:
         return self.history.get((scope, name), [name])
+
+    def current(self, scope: Any, original: str) -> str | None:
+        """What ``original`` is called now, if it was renamed."""
+        for (where, name), names in self.history.items():
+            if where == scope and names[0] == original:
+                return name
+        return None
 
     def rename(self, scope: Any, old: str, new: str) -> None:
         names = self.of(scope, old)
@@ -117,7 +140,7 @@ def trace(
             if change.table is not None:
                 table = Database.key(change.schema, change.table)
                 target.tables = tables.of(None, table)
-                original = target.tables[0]
+                original = target.original_table = target.tables[0]
                 made = after.database.tables.get(original)
                 # A table that was only ever altered is incomplete, not new.
                 is_new = (
@@ -149,47 +172,102 @@ def trace(
                 target.models = [spelled, *target.models[1:]]
                 if change.new_model is not None:
                     models.rename(app, change.model.lower(), change.new_model.lower())
+            _add_context(target, before, after)
             if is_new or change.operation is Operation.ADD_OPTIONAL_COLUMN:
                 continue
             targets.append(target)
     for target in targets:
-        _settle(target, tables, models, after)
+        _settle(target, _Renames(tables, columns, models, fields), after)
     return targets
 
 
-def _settle(target: Target, tables: _Names, models: _Names, after: ProjectState) -> None:
-    """Work out whether the old names still mean something after the last migration.
+@dataclass(slots=True)
+class _Renames:
+    tables: _Names
+    columns: _Names
+    models: _Names
+    fields: _Names
 
-    Removing ``a`` and renaming ``b`` to ``a`` leaves an ``a`` behind, so its uses still work.
+
+def _add_context(target: Target, before: ProjectState, after: ProjectState) -> None:
+    """Facts about the old schema that decide what else the change affects."""
+    change = target.change
+    table = before.database.tables.get(target.original_table or "")
+    column = table.columns.get(target.column or "") if table is not None else None
+    if column is not None and column.nullable is not None:
+        target.was_required = column.required
+    if change.operation is Operation.DROP_COLUMN and change.scope is Scope.STATE:
+        kept = [
+            after.database.tables[name].columns.get(target.column or "")
+            for name in target.tables
+            if name in after.database.tables
+        ]
+        target.left_required = any(item is not None and item.required for item in kept)
+    if not target.removes_a_name or change.scope is Scope.STATE or not target.models:
+        return
+    model = before.models.get((target.app or "", target.models[0].lower()))
+    for name, item in model.fields.items() if model is not None else ():
+        affected = not target.is_column or name == (target.field or "").lower()
+        if affected and item.join_table and item.join_table not in after.database.tables:
+            target.join_tables.append(item.join_table)
+
+
+def _settle(target: Target, renames: _Renames, after: ProjectState) -> None:
+    """Work out whether the old names still mean the same thing after the last migration.
+
+    Removing ``a`` and renaming ``b`` to ``a`` leaves an ``a`` behind, so its uses still run, but
+    on different data. Renaming ``a`` and then renaming it back changes nothing.
     """
     change = target.change
     if not target.removes_a_name:
         return
+    drops = change.operation in (Operation.DROP_COLUMN, Operation.DROP_TABLE)
     # Names the table got later in the same set of migrations count too.
-    for (_, _name), history in tables.history.items():
-        if target.tables and history[0] == target.tables[0]:
-            target.tables = history
-    for (app, _name), history in models.history.items():
-        if target.models and app == target.app and history[0] == target.models[0].lower():
-            target.models = [target.models[0], *history[1:]]
+    if target.tables:
+        latest = renames.tables.current(None, target.tables[0])
+        if latest is not None:
+            target.tables = renames.tables.of(None, latest)
+    if target.models:
+        latest = renames.models.current(target.app, target.models[0].lower())
+        if latest is not None:
+            names = renames.models.of(target.app, latest)
+            target.models = [target.models[0], *names[1:]]
+
     if change.scope is not Scope.STATE and target.tables:
-        if target.is_column:
+        original = target.tables[0]
+        if target.is_column and target.column is not None:
             present = any(
                 target.column in after.database.tables[name].columns
                 for name in target.tables
                 if name in after.database.tables
             )
-            target.gone_from_database = target.column is not None and not present
-        else:
-            target.tables = [n for n in target.tables if n not in after.database.tables]
-            target.gone_from_database = bool(target.tables)
+            back = renames.columns.current(original, target.column) == target.column
+            target.reused = present and (drops or not back)
+            target.gone_from_database = not present or target.reused
+        elif not target.is_column:
+            present = original in after.database.tables
+            back = renames.tables.current(None, original) == original
+            target.reused = present and (drops or not back)
+            target.gone_from_database = not present or target.reused
+            if not target.reused:
+                target.tables = [n for n in target.tables if n not in after.database.tables]
+        target.gone_from_database = target.gone_from_database or bool(target.join_tables)
+
     if change.scope is not Scope.DATABASE and target.app is not None and target.models:
-        known = [after.models[key] for key in target.model_keys if key in after.models]
-        if target.is_column:
-            renamed = change.operation is Operation.DROP_COLUMN or change.new_field is not None
-            present = any(target.field in model.fields for model in known)
-            target.gone_from_state = target.field is not None and renamed and not present
-        elif change.operation is Operation.DROP_TABLE or change.new_model is not None:
-            kept = [n for n in target.models if (target.app, n.lower()) not in after.models]
-            target.gone_from_state = bool(kept)
-            target.models = kept or target.models
+        first = target.models[0].lower()
+        if target.is_column and target.field is not None:
+            renamed = drops or change.new_field is not None
+            known = [after.models[key] for key in target.model_keys if key in after.models]
+            present = any(target.field.lower() in model.fields for model in known)
+            now = renames.fields.current((target.app, first), target.field)
+            reused = present and renamed and (drops or now != target.field)
+            target.gone_from_state = renamed and (not present or reused)
+            target.reused = target.reused or reused
+        elif not target.is_column and (drops or change.new_model is not None):
+            present = (target.app, first) in after.models
+            reused = present and (drops or renames.models.current(target.app, first) != first)
+            target.gone_from_state = not present or reused
+            target.reused = target.reused or reused
+            if not reused:
+                kept = [n for n in target.models if (target.app, n.lower()) not in after.models]
+                target.models = kept or target.models
