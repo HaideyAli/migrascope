@@ -61,3 +61,12 @@ def test_scores_add_up_across_cases() -> None:
 
 def test_nothing_to_find_and_nothing_reported() -> None:
     assert score([Label("a.py", 1, "no")], []).precision is None
+
+
+def test_bad_labels_are_rejected() -> None:
+    with pytest.raises(ValueError, match="unknown answer"):
+        Label("a.py", 1, "maybe")
+    with pytest.raises(ValueError, match="forward slashes"):
+        Label("a\\b.py", 1, "yes")
+    with pytest.raises(ValueError, match="conflicting"):
+        score([Label("a.py", 1, "yes"), Label("a.py", 1, "no")], [])

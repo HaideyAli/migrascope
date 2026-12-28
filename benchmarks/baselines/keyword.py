@@ -9,7 +9,14 @@ from benchmarks.cases import Case, Prediction, is_analyzed
 
 
 def predict(case: Case, files: Mapping[str, bytes]) -> list[Prediction]:
-    names = [case.field] if case.field else [case.model, f"{case.app}_{case.model.lower()}"]
+    names = (
+        [case.field]
+        if case.field
+        else [
+            case.model_before,
+            f"{case.app}_{case.model_before.lower()}",
+        ]
+    )
     pattern = re.compile(rb"\b(?:" + b"|".join(re.escape(n.encode()) for n in names) + rb")\b")
     return [
         Prediction(path, number, "contains the old name")

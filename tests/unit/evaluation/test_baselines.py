@@ -37,6 +37,10 @@ def test_migrations_and_other_files_are_skipped() -> None:
         ("email = models.EmailField()", True),
         ("line.get_email_display()", True),
         ("'SELECT email FROM t'", True),
+        ("def resolve_email(self):", True),
+        ("    email: str", True),
+        ("qs.extra(order_by=['email desc'])", True),
+        ("'select email from t'", True),
         ("# line.email", False),
         ("'please send an email to us'", False),
         ("line.emails", False),
@@ -50,12 +54,26 @@ def test_regex_field_rules(code: str, expected: bool) -> None:
 
 def test_regex_skips_files_that_never_mention_the_model() -> None:
     assert lines(regex.predict, "user.email\n", case()) == []
+    assert lines(regex.predict, "OrderLineForm().email\n", case()) == [1]
     assert lines(regex.predict, "qs.filter(line__email=1)\nuser.email\n", case()) == [1]
 
 
 @pytest.mark.parametrize("name", ["OrderLine", "order_line", "order_lines", "shop_orderline"])
 def test_regex_recognizes_model_spellings(name: str) -> None:
     assert lines(regex.predict, f"{name}.email\n", case()) == [1]
+
+
+def test_regex_trusts_a_field_name_that_is_defined_once() -> None:
+    files = {"shop/models.py": b"class A:\n    email = EmailField()\n", "b.py": b"user.email"}
+    assert [p.file for p in regex.predict(case(), files)] == ["b.py", "shop/models.py"]
+    files["c.py"] = b"class B:\n    email = TextField()\n"
+    assert regex.predict(case(), files) == []
+
+
+def test_regex_reads_sql_that_spans_lines() -> None:
+    source = 'x = """\n  select a,\n  email\n  from shop_orderline\n"""\n"""\nour email\n"""\n'
+    assert lines(regex.predict, source, case()) == [3]
+    assert lines(regex.predict, "select a,\nemail\nfrom shop_orderline", case(), "q.sql") == [2]
 
 
 def test_regex_model_rules() -> None:
@@ -67,9 +85,13 @@ def test_regex_model_rules() -> None:
             "sql = 'SELECT 1 FROM shop_orderline'",
             "# OrderLine is old",
             "OrderLineForm()",
+            "Order.objects.filter(orderline__total=1)",
+            "Order.objects.filter(orderline=line)",
+            "def f(line: 'OrderLine | None'): ...",
+            "patch('shop.models.OrderLine')",
         ]
     )
-    assert lines(regex.predict, source, case(field=None)) == [1, 2, 3, 4]
+    assert lines(regex.predict, source, case(field=None)) == [1, 2, 3, 4, 7, 8, 9, 10]
 
 
 def test_development_case_ids_are_unique() -> None:

@@ -18,6 +18,12 @@ class Label:
     # How many candidates this one stands for, when only a sample was labeled.
     weight: float = 1.0
 
+    def __post_init__(self) -> None:
+        if self.answer not in ("yes", "no", "unsure"):
+            raise ValueError(f"unknown answer {self.answer!r} for {self.file}:{self.line}")
+        if "\\" in self.file:
+            raise ValueError(f"paths use forward slashes: {self.file}")
+
 
 @dataclass(slots=True)
 class Score:
@@ -61,7 +67,12 @@ def score(
 
     Several predictions on one line count once. Lines labeled "unsure" are left out.
     """
-    by_place = {(x.file, x.line): x for x in labels if is_test_file(x.file) is tests}
+    by_place: dict[tuple[str, int], Label] = {}
+    for label in labels:
+        if is_test_file(label.file) is not tests:
+            continue
+        if by_place.setdefault((label.file, label.line), label) != label:
+            raise ValueError(f"conflicting labels for {label.file}:{label.line}")
     predicted = {(p.file, p.line): p for p in predictions if is_test_file(p.file) is tests}
     result = Score()
     for place, label in by_place.items():
