@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 
 from tree_sitter import Node
 
+from migrascope.core.features import ALL_FEATURES, Features
 from migrascope.migrations.python_source import Constants, children, parse_python, text
 
 
@@ -23,12 +24,13 @@ class Module:
     stars: list[str] = field(default_factory=list)
     # Classes, functions and variables defined at the top level.
     definitions: dict[str, Node] = field(default_factory=dict)
+    follow_constants: bool = True
     _constants: Constants | None = None
 
     @property
     def constants(self) -> Constants:
         if self._constants is None:
-            self._constants = Constants(self.root)
+            self._constants = Constants(self.root, follow_names=self.follow_constants)
         return self._constants
 
     @property
@@ -63,8 +65,9 @@ class Symbol:
 
 
 class Project:
-    def __init__(self, files: Mapping[str, bytes]) -> None:
+    def __init__(self, files: Mapping[str, bytes], features: Features = ALL_FEATURES) -> None:
         self.files = files
+        self.features = features
         self._packages = {
             str(PurePosixPath(path).parent) for path in files if path.endswith("/__init__.py")
         }
@@ -93,7 +96,9 @@ class Project:
     def module(self, path: str) -> Module:
         if path not in self._modules:
             root = parse_python(self.files[path])
-            module = Module(path, self.module_name(path), root)
+            module = Module(
+                path, self.module_name(path), root, follow_constants=self.features.constants
+            )
             _bind(module, root)
             self._modules[path] = module
         return self._modules[path]
@@ -156,7 +161,7 @@ class Project:
         return None
 
     def _absolute(self, dotted: str, seen: set[tuple[str, str]]) -> Symbol:
-        if dotted in self._paths:
+        if dotted in self._paths or not self.features.imports:
             return Symbol(dotted)
         parent, _, name = dotted.rpartition(".")
         module = self.module_named(parent) if parent else None

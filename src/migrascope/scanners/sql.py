@@ -41,6 +41,7 @@ def scan_sql(
     *,
     line_of: Callable[[int], int] | None = None,
     symbol: str | None = None,
+    aliases: bool = True,
 ) -> SqlScan:
     """Find what ``sql`` refers to.
 
@@ -79,7 +80,7 @@ def scan_sql(
             continue
         for node in nodes:
             if node is not None:
-                resolver = _Resolver(result, path, database, locate, start, symbol)
+                resolver = _Resolver(result, path, database, locate, start, symbol, aliases)
                 try:
                     resolver.statement(node)
                 except (AttributeError, TypeError, RecursionError) as error:
@@ -119,7 +120,9 @@ class _Resolver:
         locate: Callable[[int], int],
         start: int,
         symbol: str | None,
+        aliases: bool,
     ) -> None:
+        self.aliases = aliases
         self.result = result
         self.path = path
         self.database = database
@@ -556,7 +559,7 @@ class _Resolver:
         name = identifier_name(node.this)
         if name is None:
             return
-        qualifier = identifier_name(node.args.get("table"))
+        qualifier = identifier_name(node.args.get("table")) if self.aliases else None
         level: _Scope | None = scope
         if qualifier is not None:
             schema = identifier_name(node.args.get("db"))

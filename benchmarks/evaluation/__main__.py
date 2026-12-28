@@ -1,0 +1,79 @@
+"""Score every tool on the labeled development cases.
+
+    uv run python -m benchmarks.evaluation
+    uv run python -m benchmarks.evaluation --ablations
+
+Writes benchmarks/results/dev.json and dev.md. Only finished cases are used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from benchmarks.cases import Case, load_cases, read_tree
+from benchmarks.evaluation.collect import WITH_REVIEW, collect, load, save
+from benchmarks.evaluation.migrascope import VARIANTS
+from benchmarks.evaluation.report import Judged, build, to_markdown
+from benchmarks.labeling.candidates import pool, sample
+from benchmarks.labeling.order import in_order
+from benchmarks.labeling.store import Store
+from benchmarks.mining.clone import ensure_clone, load_repos
+
+ROOT = Path(__file__).resolve().parents[2]
+RESULTS = ROOT / "benchmarks/results"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--labeler", default="main")
+    parser.add_argument("--ablations", action="store_true", help="also switch parts off")
+    parser.add_argument("--reuse", action="store_true", help="use the predictions of the last run")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--clones", type=Path, default=ROOT / ".repos")
+    options = parser.parse_args()
+
+    store = Store("dev", options.labeler)
+    cases = [c for c in in_order(load_cases("dev")) if c.id in store.done]
+    if not cases:
+        print("No labeled cases yet. Label some with: uv run python -m benchmarks.labeling")
+        return 1
+    clones = {r.name: ensure_clone(r, options.clones) for r in load_repos() if r.role == "dev"}
+    variants = list(VARIANTS) if options.ablations else ["migrascope"]
+    raw = RESULTS / "raw" / "dev.jsonl"
+    if not options.reuse:
+        save(list(collect(cases, clones, variants, options.workers)), raw)
+    outputs = {output.case: output for output in load(raw)}
+
+    judged, sampled = [], 0
+    for case in cases:
+        unsampled = left_out(case, clones[case.repo])
+        sampled += bool(unsampled)
+        output = outputs[case.id]
+        judged.append(
+            Judged(case, store.labels(case.id), unsampled, output.predictions, output.unread)
+        )
+    tools = ["v0-keyword", "v1-regex", "migrascope", WITH_REVIEW]
+    tools += [name for name in variants if name != "migrascope"]
+    data = build(judged, sampled, tools)
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    text = to_markdown(data, "Development results")
+    (RESULTS / "dev.json").write_text(json.dumps(data, indent=2) + "\n", "utf-8", newline="\n")
+    (RESULTS / "dev.md").write_text(text, "utf-8", newline="\n")
+    print(text)
+    return 0
+
+
+def left_out(case: Case, git_dir: Path) -> set[tuple[str, int]]:
+    """Candidates that were not labeled because the case was sampled."""
+    everything = pool(case, read_tree(git_dir, case.parent), git_dir)
+    chosen = {
+        (c.file, c.line) for tests in (False, True) for c in sample(case, everything, tests=tests)
+    }
+    return {(c.file, c.line) for c in everything} - chosen
+
+
+if __name__ == "__main__":
+    sys.exit(main())

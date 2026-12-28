@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -11,14 +12,17 @@ from benchmarks.mining.clone import Repo, load_repos
 from benchmarks.mining.mine import MinedRepo, MiningError, clone_and_mine, mine
 from benchmarks.mining.rules import is_code_file, is_test_file
 
+_OPTIONS = ["-c", "core.autocrlf=false", "-c", "gc.auto=0", "-c", "core.fsync=none"]
+
 
 class History:
     """A throwaway repository built one commit at a time."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, new: bool = True) -> None:
         self.path = path
         self.count = 0
-        self.git("init", "-q", "-b", "main")
+        if new:
+            self.git("init", "-q", "-b", "main", "--template=")
 
     def git(self, *args: str) -> str:
         identity = {
@@ -30,7 +34,7 @@ class History:
                 ("DATE", "2020-01-01T00:00:00Z"),
             )
         }
-        command = ["git", "-C", str(self.path), "-c", "core.autocrlf=false", *args]
+        command = ["git", "-C", str(self.path), *_OPTIONS, *args]
         return subprocess.run(
             command, check=True, capture_output=True, text=True, env={**os.environ, **identity}
         ).stdout.strip()
@@ -45,7 +49,14 @@ class History:
                 target.write_text(content, encoding="utf-8")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "x")
-        return self.git("rev-parse", "HEAD")
+        return self.head()
+
+    def head(self) -> str:
+        """The current commit, read directly because starting Git is slow on Windows."""
+        head = (self.path / ".git/HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref: "):
+            return (self.path / ".git" / head[5:]).read_text(encoding="utf-8").strip()
+        return head
 
     def migrate(self, *operations: str, code: int = 1, extra: str = "", app: str = "shop") -> str:
         self.count += 1
@@ -56,7 +67,7 @@ class History:
         return self.commit(files)
 
     def mine(self) -> MinedRepo:
-        repo = Repo("owner/project", "dev", self.git("rev-parse", "HEAD"))
+        repo = Repo("owner/project", "dev", self.head())
         return mine(repo, self.path / ".git")
 
 
@@ -65,11 +76,19 @@ def migration(*operations: str, extra: str = "") -> str:
     return f"class Migration(migrations.Migration):\n    {extra}\n    operations = [\n{body}    ]\n"
 
 
+@pytest.fixture(scope="session")
+def started(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A repository with one commit, copied by every test."""
+    path = tmp_path_factory.mktemp("started")
+    History(path).commit({"README": "start"})
+    return path
+
+
 @pytest.fixture
-def history(tmp_path: Path) -> History:
-    result = History(tmp_path)
-    result.commit({"README": "start"})
-    return result
+def history(tmp_path: Path, started: Path) -> History:
+    path = tmp_path / "repo"
+    shutil.copytree(started, path)
+    return History(path, new=False)
 
 
 def reasons(mined: MinedRepo) -> list[str]:

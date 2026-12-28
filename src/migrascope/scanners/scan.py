@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
+from migrascope.core.features import ALL_FEATURES, Features
 from migrascope.core.types import Location, Reference, Unresolved, Use
 from migrascope.scanners.python.models import ModelIndex
 from migrascope.scanners.python.project import Project
@@ -31,14 +32,22 @@ def is_application_code(path: str) -> bool:
 class ProjectScanner:
     """Scans files of one project on demand. Types always come from the whole project."""
 
-    def __init__(self, files: Mapping[str, bytes], database: Database) -> None:
+    def __init__(
+        self,
+        files: Mapping[str, bytes],
+        database: Database,
+        features: Features = ALL_FEATURES,
+    ) -> None:
         self.files = files
-        self.database = database
+        self.features = features
+        self.database = database if features.schema else Database()
         project = Project(files)
         self.index = ModelIndex(project)
         # Long expressions nest deeply in the syntax tree, and each level takes several calls.
         sys.setrecursionlimit(max(sys.getrecursionlimit(), 10_000))
-        self._python = PythonScanner(project, self.index, database)
+        # Model definitions are always read in full. The switches only affect how code is read.
+        reading = project if features == ALL_FEATURES else Project(files, features)
+        self._python = PythonScanner(reading, self.index, self.database)
 
     def scan(self, paths: Iterable[str] | None = None) -> ProjectScan:
         result = ProjectScan()
@@ -49,7 +58,7 @@ class ProjectScanner:
                 found: SqlScan | FileScan
                 if path.endswith(".sql"):
                     text = self.files[path].decode("utf-8-sig", errors="replace")
-                    found = scan_sql(text, path, self.database)
+                    found = scan_sql(text, path, self.database, aliases=self.features.aliases)
                 else:
                     found = self._python.scan(path)
                     result.uses += found.uses

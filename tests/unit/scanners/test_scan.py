@@ -33,7 +33,7 @@ def test_scanning_some_paths_still_uses_the_whole_project() -> None:
 
 
 def test_a_file_that_breaks_the_scanner_is_reported(monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    def broken(*_: object) -> None:
+    def broken(*_: object, **__: object) -> None:
         raise KeyError("x")
 
     monkeypatch.setattr(scan, "scan_sql", broken)

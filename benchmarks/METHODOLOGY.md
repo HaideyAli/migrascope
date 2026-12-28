@@ -21,6 +21,8 @@ A code location that uses the changed table or column and would fail or give wro
 - Migration files never count.
 - For a `state` change, "fails" means Django code using the old model or field name. For a `database` change, it means SQL reaching the old table or column.
 
+- The definition of a field or model counts, on its first line, when the database loses the column or table. Django names every field of a model in its queries, so the definition alone makes them fail.
+
 A person assigns every label. Labelers do not see the analyzer's output for a case before labeling it.
 
 ## Repositories and split
@@ -126,3 +128,5 @@ A second person labels ten of the same cases without seeing the first person's a
 - A migration whose own file name looked like a test was excluded as a test application.
 - Custom and computed operations left no exclusion record. They are now `opaque_operation`.
 - A field or model rename that keeps its column or table is now recorded with scope `state`.
+
+**Clarification, before any case was labeled or scored.** The rules now say when the definition of a field or model counts as affected. The dataset did not change.

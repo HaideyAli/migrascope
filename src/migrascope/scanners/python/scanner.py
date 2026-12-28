@@ -219,6 +219,7 @@ class PythonScanner:
         self.project = project
         self.index = index
         self.database = database
+        self.features = project.features
         self._answers: dict[object, _Answer] = {}
         self._partial: dict[tuple[object, int], _Answer] = {}
         self._running: set[object] = set()
@@ -240,6 +241,8 @@ class PythonScanner:
 
     def hint(self, name: str) -> Types:
         """Guess a model from a variable name. Only a name that fits one model counts."""
+        if not self.features.types:
+            return UNKNOWN
         name = name.lstrip("_").rstrip("0123456789_")
         if name in ("user", "requestor", "request_user") and self.index.user_model is not None:
             return (Instance(self.index.user_model, Certainty.GUESS),)
@@ -309,6 +312,8 @@ class PythonScanner:
 
     def returns(self, symbol: Symbol, owner: Type | None, depth: int) -> Types:
         """What calling a project function gives back."""
+        if not self.features.types:
+            return UNKNOWN
         key = ("returns", symbol.key, _identity(owner))
         return self.remember(key, depth, lambda: self._find_returns(symbol, owner, depth))
 
@@ -543,7 +548,7 @@ class _Visitor:
     # Scopes
 
     def _bind(self, name: str, types: Types) -> None:
-        types = stored(types)
+        types = stored(types) if self.scanner.features.types else UNKNOWN
         scope = self.scopes[-1]
         # Either branch of an if may have run, so both possibilities stay open.
         scope[name] = union(scope[name], types) if self.branch and scope.get(name) else types
@@ -561,6 +566,9 @@ class _Visitor:
             removed = self.index.removed_class(symbol.name)
             if removed is not None:
                 return (ModelClass(removed.key),)
+            if not self.scanner.features.imports:
+                named = self.index.named(symbol.name.rpartition(".")[2])
+                return (ModelClass(named.key, Certainty.INFERRED),) if named else (Named(symbol),)
         if symbol.is_class:
             model = self.index.by_class.get(symbol.key)
             return (ModelClass(model.key),) if model is not None else (Named(symbol),)
@@ -652,6 +660,8 @@ class _Visitor:
         parameters = node.child_by_field_name("parameters")
         first = bool(owner)
         subject = self.classes[-1].subject if self.classes else UNKNOWN
+        if not self.scanner.features.types:
+            owner = subject = UNKNOWN
         for child in children(parameters) if parameters is not None else []:
             name_node = child.child_by_field_name("name") or (
                 child if child.type == "identifier" else next(iter(child.named_children), None)
@@ -1837,7 +1847,7 @@ class _Visitor:
 
     def _follow(self, node: Node) -> Node:
         """The value of a variable assigned once in the enclosing function."""
-        if node.type != "identifier":
+        if node.type != "identifier" or not self.scanner.features.constants:
             return node
         name = text(node)
         function = node.parent
@@ -1884,6 +1894,7 @@ class _Visitor:
             self.scanner.database,
             line_of=found.line_of,
             symbol=".".join(self.symbols) or None,
+            aliases=self.scanner.features.aliases,
         )
         known = any(r.table in self.scanner.database.tables for r in scan.references)
         if not required and not known and not re.match(r"\s*[A-Z]{4}", found.value):
@@ -1974,7 +1985,7 @@ class _Visitor:
 
     def annotation(self, node: Node | None) -> Types:
         """The type of a value annotated with ``node``."""
-        if node is None:
+        if node is None or not self.scanner.features.types:
             return UNKNOWN
         if node.type == "type" and len(children(node)) == 1:
             return self.annotation(children(node)[0])

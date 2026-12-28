@@ -22,6 +22,7 @@ from pathlib import PurePosixPath
 from migrascope.analysis.advice import safe_path
 from migrascope.analysis.changes import Target, trace
 from migrascope.config import Config, Severity, Status
+from migrascope.core.features import ALL_FEATURES, Features
 from migrascope.core.types import (
     ALL_COLUMNS,
     ANY_TABLE,
@@ -137,6 +138,20 @@ def check_migration(files: Mapping[str, bytes], path: str, config: Config) -> Re
     return _Analysis(None, files, before, [path], registry, config).run()
 
 
+def check_added(
+    files: Mapping[str, bytes],
+    migrations: Mapping[str, bytes],
+    config: Config,
+    features: Features = ALL_FEATURES,
+) -> Report:
+    """Analyze new migrations against code that was not changed for them."""
+    before = Registry(files).snapshot()
+    combined = {**files, **migrations}
+    registry = Registry(combined)
+    added = [path for path in registry.versions if path in migrations]
+    return _Analysis(None, combined, before, added, registry, config, features).run()
+
+
 class _Analysis:
     def __init__(
         self,
@@ -146,7 +161,9 @@ class _Analysis:
         added: list[str],
         registry: Registry,
         config: Config,
+        features: Features = ALL_FEATURES,
     ) -> None:
+        self.features = features
         self.base = base
         self.head = head
         self.before = before
@@ -168,7 +185,7 @@ class _Analysis:
         if not self.targets:
             return self.report
         old = ProjectScanner(self.base, self.before.database) if self.base is not None else None
-        new = ProjectScanner(self.head, self._database_with_removed_names())
+        new = ProjectScanner(self.head, self._database_with_removed_names(), self.features)
         self._keep_removed_names(new.index, old.index if old is not None else None)
 
         pattern = self._names(new.index, old.index if old is not None else None)

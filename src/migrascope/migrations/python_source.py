@@ -98,7 +98,8 @@ class Constants:
     rebound or mutated elsewhere. Anything less certain is left unresolved.
     """
 
-    def __init__(self, root: Node, *blocks: Node) -> None:
+    def __init__(self, root: Node, *blocks: Node, follow_names: bool = True) -> None:
+        self._follow_names = follow_names
         self._values: dict[str, Node] = {}
         self._uncertain: set[str] = set()
         self._active: set[int] = set()
@@ -164,7 +165,9 @@ class Constants:
                 self._uncertain.add(text(name_node))
 
     def _value(self, name: str) -> Node | None:
-        return None if name in self._uncertain else self._values.get(name)
+        if name in self._uncertain or not self._follow_names:
+            return None
+        return self._values.get(name)
 
     def resolve(self, node: Node) -> Node:
         seen: set[str] = set()
