@@ -98,6 +98,9 @@ class Project:
             self._modules[path] = module
         return self._modules[path]
 
+    def path_of(self, name: str) -> str | None:
+        return self._paths.get(name)
+
     def module_named(self, name: str) -> Module | None:
         path = self._paths.get(name)
         return self.module(path) if path is not None else None

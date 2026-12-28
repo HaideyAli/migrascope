@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
 from tree_sitter import Node
@@ -64,6 +64,8 @@ class ModelField:
     one_to_one: bool = False
     related_name: str | None = None
     related_query_name: str | None = None
+    # Gone from the code, but remembered so that remaining uses can be found.
+    removed: bool = False
     # Real fields behind a composite such as MoneyField(amount_field="price_amount").
     parts: tuple[str, ...] = ()
 
@@ -101,6 +103,8 @@ class ModelIndex:
         self.query_classes: dict[tuple[str, int], set[ModelKey]] = {}
         self.field_names: set[str] = set()
         self.user_model: ModelKey | None = None
+        # Classes that no longer exist, by name.
+        self.removed: dict[str, list[ModelKey]] = {}
         self._apps: dict[str, str] = {}
         self._app_directories = {
             str(PurePosixPath(p).parent) for p in project.files if p.endswith("/apps.py")
@@ -183,6 +187,47 @@ class ModelIndex:
             return self.models[app, name.lower()]
         found = self.by_name.get(name.lower(), [])
         return found[0] if len(found) == 1 else None
+
+    def removed_class(self, dotted: str) -> ModelInfo | None:
+        """The removed model that an import such as ``shop.models.Order`` used to mean."""
+        module, _, name = dotted.rpartition(".")
+        path = self.project.path_of(module)
+        for key in self.removed.get(name, ()):
+            in_app = self.app_of(path) == key[0] if path else key[0] in module.split(".")
+            if in_app:
+                return self.models[key]
+        return None
+
+    def keep_model(self, model: ModelInfo) -> None:
+        """Remember a model that the code no longer defines."""
+        if model.key in self.models:
+            return
+        kept = replace(model, symbol=Symbol(model.name), chain=[], fields={}, reverse={})
+        kept.reverse_query = {}
+        self.models[model.key] = kept
+        self.by_name.setdefault(model.name.lower(), []).append(kept)
+        self.by_table.setdefault(model.table, kept)
+        self.removed.setdefault(model.name, []).append(model.key)
+
+    def keep_field(self, key: ModelKey, item: ModelField) -> None:
+        """Remember a field that the code no longer defines."""
+        model = self.models[key]
+        if item.name in model.fields:
+            return
+        target = item.target_model if item.target_model in self.models else None
+        kept = replace(item, removed=True, target_model=target)
+        model.fields[item.name] = kept
+        self.field_names.add(item.name)
+        if item.target is not None and not item.many_to_many:
+            self.field_names.add(f"{item.name}_id")
+        if target is not None and not model.abstract:
+            present = self.models[target]
+            before = dict(present.reverse), dict(present.reverse_query)
+            self._relate(model, kept)
+            # A relation that still exists keeps its name.
+            present.reverse |= before[0]
+            present.reverse_query |= before[1]
+            self.field_names |= set(present.reverse)
 
     def app_of(self, path: str) -> str:
         directory = PurePosixPath(path).parent

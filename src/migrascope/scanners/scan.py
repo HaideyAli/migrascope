@@ -6,11 +6,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from migrascope.core.types import Location, Reference, Unresolved
+from migrascope.core.types import Location, Reference, Unresolved, Use
 from migrascope.scanners.python.models import ModelIndex
 from migrascope.scanners.python.project import Project
-from migrascope.scanners.python.scanner import PythonScanner
-from migrascope.scanners.sql import scan_sql
+from migrascope.scanners.python.scanner import FileScan, PythonScanner
+from migrascope.scanners.sql import SqlScan, scan_sql
 from migrascope.schema.state import Database
 
 
@@ -18,6 +18,7 @@ from migrascope.schema.state import Database
 class ProjectScan:
     references: list[Reference] = field(default_factory=list)
     unresolved: list[Unresolved] = field(default_factory=list)
+    uses: list[Use] = field(default_factory=list)
 
 
 def is_application_code(path: str) -> bool:
@@ -26,28 +27,39 @@ def is_application_code(path: str) -> bool:
     return parts.suffix in (".py", ".sql") and "migrations" not in parts.parts[:-1]
 
 
+class ProjectScanner:
+    """Scans files of one project on demand. Types always come from the whole project."""
+
+    def __init__(self, files: Mapping[str, bytes], database: Database) -> None:
+        self.files = files
+        self.database = database
+        project = Project(files)
+        self.index = ModelIndex(project)
+        self._python = PythonScanner(project, self.index, database)
+
+    def scan(self, paths: Iterable[str] | None = None) -> ProjectScan:
+        result = ProjectScan()
+        for path in sorted(self.files if paths is None else paths):
+            if not is_application_code(path):
+                continue
+            try:
+                found: SqlScan | FileScan
+                if path.endswith(".sql"):
+                    text = self.files[path].decode("utf-8-sig", errors="replace")
+                    found = scan_sql(text, path, self.database)
+                else:
+                    found = self._python.scan(path)
+                    result.uses += found.uses
+                result.references += found.references
+                result.unresolved += found.unresolved
+            except Exception as error:
+                # One file must not end the scan, and must not look like a clean file either.
+                reason = f"internal error, file not analyzed: {type(error).__name__}"
+                result.unresolved.append(Unresolved(location=Location(path, 1), reason=reason))
+        return result
+
+
 def scan_project(
     files: Mapping[str, bytes], database: Database, paths: Iterable[str] | None = None
 ) -> ProjectScan:
-    """Scan ``paths``, or everything. Types are resolved against all of ``files`` either way."""
-    project = Project(files)
-    python = PythonScanner(project, ModelIndex(project), database)
-    result = ProjectScan()
-    for path in sorted(files if paths is None else paths):
-        if not is_application_code(path):
-            continue
-        try:
-            if path.endswith(".sql"):
-                text = files[path].decode("utf-8-sig", errors="replace")
-                sql = scan_sql(text, path, database)
-                result.references += sql.references
-                result.unresolved += sql.unresolved
-            else:
-                found = python.scan(path)
-                result.references += found.references
-                result.unresolved += found.unresolved
-        except Exception as error:
-            # One file must not end the scan, and must not look like a clean file either.
-            reason = f"internal error, file not analyzed: {type(error).__name__}"
-            result.unresolved.append(Unresolved(location=Location(path, 1), reason=reason))
-    return result
+    return ProjectScanner(files, database).scan(paths)

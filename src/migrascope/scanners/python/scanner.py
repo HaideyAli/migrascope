@@ -26,6 +26,7 @@ from migrascope.core.types import (
     Reference,
     ReferenceKind,
     Unresolved,
+    Use,
 )
 from migrascope.migrations.python_source import (
     PLACEHOLDER,
@@ -84,6 +85,10 @@ _RETURNS_NOTHING_USEFUL = {
     "bulk_update", "explain", "set", "add", "remove", "clear", "aset", "aadd", "aremove",
 }  # fmt: skip
 # Keyword arguments are lookups that read.
+_CREATES = {
+    "create", "acreate", "get_or_create", "aget_or_create", "update_or_create",
+    "aupdate_or_create",
+}  # fmt: skip
 _LOOKUP_METHODS = {
     "filter", "exclude", "get", "aget", "complex_filter", "get_or_create", "update_or_create",
     "aget_or_create", "aupdate_or_create",
@@ -169,6 +174,7 @@ _COPIES = {
 }
 _BUILTINS = {"int", "str", "bool", "float", "bytes", "dict", "list", "set", "tuple", "None"}
 _DEPTH = 12
+_CONFIDENCE = (Confidence.LOW, Confidence.MEDIUM, Confidence.HIGH)
 _FIXTURE = re.compile(
     rb"^@(?:pytest\.|pytest_asyncio\.)?fixture\b[^\n]*\n(?:[^\n]*\n){0,8}?(?:async )?def (\w+)\(",
     re.MULTILINE,
@@ -179,6 +185,7 @@ _FIXTURE = re.compile(
 class FileScan:
     references: list[Reference] = field(default_factory=list)
     unresolved: list[Unresolved] = field(default_factory=list)
+    uses: list[Use] = field(default_factory=list)
 
 
 class PythonScanner:
@@ -370,6 +377,7 @@ class _Visitor:
         self.branch = 0
         self._references: dict[object, Reference] = {}
         self._unresolved: dict[object, Unresolved] = {}
+        self._uses: dict[Use, None] = {}
 
     def result(self) -> FileScan:
         def place(item: Reference | Unresolved) -> tuple[int, str]:
@@ -378,6 +386,7 @@ class _Visitor:
         return FileScan(
             sorted(self._references.values(), key=place),
             sorted(self._unresolved.values(), key=place),
+            list(self._uses),
         )
 
     # Silent helpers used by the scanner
@@ -433,7 +442,7 @@ class _Visitor:
                     self._refer(
                         node, *found, access, certainty, f"{resolution}, through {item.name}", kind
                     )
-        confidence = (Confidence.LOW, Confidence.MEDIUM, Confidence.HIGH)[certainty]
+        confidence = _CONFIDENCE[certainty]
         for owner in self.index.concrete(model.key):
             self._record(
                 Reference(
@@ -462,6 +471,10 @@ class _Visitor:
         )
         order = list(Confidence)
         known = self._references.get(key)
+        inserts = reference.inserts or (known.inserts if known is not None else None)
+        if known is not None and known.inserts != inserts:
+            known = self._references[key] = replace(known, inserts=inserts)
+        reference = replace(reference, inserts=inserts)
         if known is None or order.index(reference.confidence) < order.index(known.confidence):
             self._references[key] = reference
 
@@ -490,6 +503,10 @@ class _Visitor:
     def _named(self, symbol: Symbol | None) -> Types:
         if symbol is None:
             return UNKNOWN
+        if symbol.node is None:
+            removed = self.index.removed_class(symbol.name)
+            if removed is not None:
+                return (ModelClass(removed.key),)
         if symbol.is_class:
             model = self.index.by_class.get(symbol.key)
             return (ModelClass(model.key),) if model is not None else (Named(symbol),)
@@ -568,7 +585,8 @@ class _Visitor:
         self.symbols.pop()
         self.scopes, self.returned, self.branch, self.context = saved
         if name is not None and _is_nested(node):
-            symbol = Symbol(".".join([*self.symbols, text(name)]), self.module, node)
+            label = ".".join([self.module.name, *self.symbols, text(name)])
+            symbol = Symbol(label, self.module, node)
             self.scopes[-1][text(name)] = (Named(symbol),)
         return UNKNOWN
 
@@ -850,7 +868,24 @@ class _Visitor:
         for found in types:
             if isinstance(found, ModelClass):
                 self._model_reference(node, found, "model class")
+        self._mention(node, types)
         return types
+
+    def _mention(self, node: Node, types: Types) -> None:
+        if self.silent:
+            return
+        for found in types:
+            symbol = found.symbol if isinstance(found, Named | Bound) else None
+            if symbol is None or symbol.module is None or symbol.node is None:
+                continue
+            target = symbol.name.removeprefix(f"{symbol.module.name}.")
+            use = Use(
+                location=Location(self.module.path, line(node)),
+                symbol=".".join(self.symbols) or None,
+                target_file=symbol.module.path,
+                target=target,
+            )
+            self._uses[use] = None
 
     def _attribute(self, node: Node, access: Access = Access.READ) -> Types:
         owner_node = node.child_by_field_name("object")
@@ -871,6 +906,11 @@ class _Visitor:
         return result
 
     def _member_of(self, owner: Type, name: str, node: Node, access: Access) -> Types:
+        found = self._find_member(owner, name, node, access)
+        self._mention(node, found)
+        return found
+
+    def _find_member(self, owner: Type, name: str, node: Node, access: Access) -> Types:
         if isinstance(owner, Instance):
             return self._instance_member(owner, name, node, access)
         if isinstance(owner, ModelClass):
@@ -890,8 +930,14 @@ class _Visitor:
             return self._named(self.project.attribute(owner.symbol, name))
         return UNKNOWN
 
+    def _replaced(self, owner: ModelKey, name: str, item: ModelField) -> bool:
+        """Whether a removed field lives on as a property or method with the same name."""
+        return item.removed and self.index.member(self.index.models[owner], name) is not None
+
     def _instance_member(self, owner: Instance, name: str, node: Node, access: Access) -> Types:
         found = self.index.field(owner.model, name)
+        if found is not None and self._replaced(owner.model, name, found[1]):
+            found = None
         if found is not None:
             model, item = found
             self._refer(node, model, item, access, owner.certainty, _how(owner, "attribute"))
@@ -935,7 +981,7 @@ class _Visitor:
         if name in model.managers:
             return (Query(owner.model, owner.certainty),)
         found = self.index.field(owner.model, name)
-        if found is not None:
+        if found is not None and not self._replaced(owner.model, name, found[1]):
             # Model.field is the descriptor, and exists only while the field does.
             self._refer(node, *found, Access.READ, owner.certainty, "field on the model class")
             return UNKNOWN
@@ -1196,6 +1242,7 @@ class _Visitor:
             with self._about(classes):
                 for key in args.keyword:
                     self._keyword_field(node, key, Access.WRITE, "constructor argument")
+                self._insert(node, classes, args)
             self._visit_arguments(args)
             return tuple(Instance(t.model, Certainty.EXACT) for t in classes)
         if name == "get_user_model" and self.index.user_model is not None:
@@ -1258,6 +1305,7 @@ class _Visitor:
     def _query_call(self, query: Query, name: str, node: Node, args: Arguments) -> Types:
         method = self._query_method(query, name)
         if method is not None:
+            self._mention(node, (Bound(method, query),))
             self._visit_arguments(args)
             result = self.scanner.returns(method, query, self.depth)
             # Most custom queryset methods end in a filter.
@@ -1280,6 +1328,8 @@ class _Visitor:
                 self._field_names(
                     args.keyword[key], f"{key} argument", Access.WRITE if written else Access.READ
                 )
+            if name in _CREATES:
+                self._insert(node, [query], args)
             if name in ("bulk_update", "abulk_update") and len(args.positional) > 1:
                 self._field_names(args.positional[1], "bulk_update() field", Access.WRITE)
             if args.has_splat and name in _LOOKUP_METHODS | _WRITE_METHODS:
@@ -1300,6 +1350,28 @@ class _Visitor:
         if name in _RETURNS_NOTHING_USEFUL:
             return UNKNOWN
         return (replace(query, certainty=Certainty.GUESS, extra=extra),)
+
+    def _insert(self, node: Node, owners: Iterable[ModelClass | Query], args: Arguments) -> None:
+        if self.silent:
+            return
+        for owner in owners:
+            named = [self.index.field(owner.model, key) for key in args.keyword]
+            columns = tuple(f[1].column for f in named if f is not None and f[1].column)
+            for model in self.index.concrete(owner.model):
+                self._record(
+                    Reference(
+                        location=Location(self.module.path, line(node)),
+                        table=model.table,
+                        column=None,
+                        access=Access.WRITE,
+                        kind=ReferenceKind.ORM,
+                        confidence=_CONFIDENCE[owner.certainty],
+                        resolution="creates a row",
+                        symbol=".".join(self.symbols) or None,
+                        model=f"{model.key[0]}.{model.name}",
+                        inserts=columns,
+                    )
+                )
 
     def _keyword_lookups(
         self,

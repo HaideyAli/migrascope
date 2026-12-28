@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
+
+from migrascope.core.git import read_commit
 
 DATASETS = Path(__file__).parent / "datasets"
 
@@ -74,32 +75,4 @@ def is_analyzed(path: str) -> bool:
 
 
 def read_tree(git_dir: Path, commit: str) -> dict[str, bytes]:
-    """Every Python and SQL file at ``commit``, without checking anything out.
-
-    ``git archive`` would be simpler, but on Windows it refuses whole commits over one file
-    name the platform does not allow.
-    """
-    git = ["git", "--git-dir", str(git_dir)]
-    listing = subprocess.run(
-        [*git, "ls-tree", "-r", "-z", commit], capture_output=True, check=True
-    ).stdout
-    blobs = []
-    for entry in listing.split(b"\0"):
-        details, _, name = entry.partition(b"\t")
-        # Mode 120000 is a symbolic link, whose content is only a path.
-        if name.endswith((b".py", b".sql")) and not details.startswith(b"120000"):
-            blobs.append((name.decode("utf-8", errors="replace"), details.split()[2]))
-    batch = subprocess.run(
-        [*git, "cat-file", "--batch"],
-        input=b"".join(sha + b"\n" for _, sha in blobs),
-        capture_output=True,
-        check=True,
-    ).stdout
-    files = {}
-    position = 0
-    for path, _ in blobs:
-        end = batch.index(b"\n", position)
-        size = int(batch[position:end].split()[2])
-        files[path] = batch[end + 1 : end + 1 + size]
-        position = end + size + 2
-    return files
+    return read_commit(git_dir, commit)

@@ -372,6 +372,9 @@ class _Resolver:
         self._add_source(table_node, scope, Access.WRITE)
         source = next(iter(scope.sources.values()), _Source(None, None))
         if source.table is not None:
+            names = tuple(identifier_name(c) or "" for c in listed) or (ALL_COLUMNS,)
+            written = self.result.references[-1]
+            self.result.references[-1] = replace(written, inserts=names)
             for column in listed:
                 name = identifier_name(column)
                 self._refer(column, source.table, name, Access.WRITE, "insert column")

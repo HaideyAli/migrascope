@@ -106,6 +106,18 @@ class Reference:
     # has a field name and no column.
     model: str | None = None
     field: str | None = None
+    # For code that adds a row: the columns it names, or "*" for an INSERT without a list.
+    inserts: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Use:
+    """A function or class mentioned by other code. Symbols are None at module level."""
+
+    location: Location
+    symbol: str | None
+    target_file: str
+    target: str
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
