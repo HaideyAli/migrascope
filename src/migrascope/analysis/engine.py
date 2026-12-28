@@ -340,7 +340,7 @@ class _Analysis:
             return [
                 self._finding(target, Status.UNRESOLVED, r, message)
                 for r in in_head
-                if r.access is not Access.DEFINE and r.table != ANY_TABLE
+                if r.access is not Access.DEFINE and _worth_checking(r)
             ]
 
         findings = []
@@ -354,7 +354,7 @@ class _Analysis:
             findings += [
                 self._finding(target, Status.UNRESOLVED, r, message)
                 for r in in_head
-                if r.access is Access.WRITE and r.table != ANY_TABLE
+                if r.access is Access.WRITE and _worth_checking(r)
             ]
         else:
             findings += self._deploy_risk(target, findings, self._inserts_without(target, base))
@@ -521,6 +521,11 @@ class _Remaining:
                     return new_start + line - old_start + 1 in places
                 return any(new_start < place <= new_end for place in places)
         return False
+
+
+def _worth_checking(reference: Reference) -> bool:
+    """Questions for a person are only worth asking about known, non-test code."""
+    return reference.table != ANY_TABLE and not is_test(reference.location.file)
 
 
 def function_node(path: str, symbol: str) -> Node:

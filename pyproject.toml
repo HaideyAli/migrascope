@@ -1,13 +1,33 @@
 [project]
 name = "migrascope"
-version = "0.0.1"
+version = "0.1.0"
 description = "Finds application code that a database migration would break."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Haider Ali" }]
+keywords = ["django", "postgresql", "migrations", "static-analysis"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Framework :: Django",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
 requires-python = ">=3.12"
 dependencies = [
     "sqlglot>=30.41,<31",
     "tree-sitter>=0.27,<0.28",
     "tree-sitter-python>=0.25,<0.26",
 ]
+
+[project.urls]
+Repository = "https://github.com/HaideyAli/migrascope"
+Issues = "https://github.com/HaideyAli/migrascope/issues"
 
 [project.scripts]
 migrascope = "migrascope.cli.main:main"
@@ -27,6 +47,9 @@ dev = [
     "ruff>=0.14",
 ]
 
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests/unit", "/README.md", "/LICENSE"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -37,7 +60,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src", "benchmarks"]
+files = ["src", "benchmarks", "scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

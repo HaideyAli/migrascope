@@ -1,0 +1,39 @@
+name: Migrascope
+description: Finds application code that the database migrations in a pull request would break
+branding:
+  icon: database
+  color: blue
+
+inputs:
+  project:
+    description: Directory of the Git repository to check
+    default: "."
+  base:
+    description: Commit or branch to compare with. Defaults to the pull request's base.
+    default: ${{ github.event.pull_request.base.sha }}
+  head:
+    description: Commit or branch to check. Defaults to the pull request's head.
+    default: ${{ github.event.pull_request.head.sha || github.sha }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+      with:
+        enable-cache: false
+    - name: Check migrations
+      shell: bash
+      # Inputs go through the environment, so a branch name cannot inject shell commands.
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        PROJECT: ${{ inputs.project }}
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+      run: |
+        if [ -z "$BASE" ]; then
+          echo "::error::Migrascope needs a base to compare with. Run it on pull_request, or set 'base'."
+          exit 2
+        fi
+        uv run --no-project --isolated --python 3.12 --with "$ACTION_PATH" \
+          migrascope diff --project "$PROJECT" --base="$BASE" --head="$HEAD" \
+          --summary "$GITHUB_STEP_SUMMARY" --annotations

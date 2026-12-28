@@ -1,0 +1,30 @@
+name: Action
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/make_demo.py demo
+      - id: breaking
+        continue-on-error: true
+        uses: ./
+        with: { project: demo, base: main, head: breaking }
+      - id: fixed
+        uses: ./
+        with: { project: demo, base: main, head: fixed }
+      - id: compatible
+        uses: ./
+        with: { project: demo, base: main, head: compatible }
+      - name: The breaking branch must fail the check
+        env:
+          OUTCOME: ${{ steps.breaking.outcome }}
+        run: test "$OUTCOME" = failure

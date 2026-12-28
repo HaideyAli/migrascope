@@ -26,7 +26,9 @@ _HEADINGS = {
     Status.RESOLVED: "Resolved",
 }
 # Long lists hide what matters. JSON always has everything.
-_SHOWN = 20
+_SHOWN = {Status.UNRESOLVED: 5}
+_SHOWN_BY_DEFAULT = 20
+_SHOWN_UNREAD = 3
 _MAX_ANNOTATIONS = 50
 
 
@@ -57,11 +59,12 @@ def to_text(report: Report, sources: Mapping[str, bytes]) -> str:
         where = change.change.location
         lines += ["", describe(change.label, change.change), f"  {where.file}:{where.line}"]
         for status, findings in _grouped(change):
+            shown = _SHOWN.get(status, _SHOWN_BY_DEFAULT)
             if status is Status.RESOLVED:
                 lines += ["", f"  Resolved: {_count(len(findings), 'use')} removed by the new code"]
                 continue
             lines += ["", f"  {_HEADINGS[status]} ({len(findings)})"]
-            for finding in findings[:_SHOWN]:
+            for finding in findings[:shown]:
                 rating = f"{finding.severity} severity, {finding.confidence} confidence"
                 lines.append(f"    {_place(finding)}  [{rating}]")
                 code = _code(sources, finding)
@@ -71,8 +74,8 @@ def to_text(report: Report, sources: Mapping[str, bytes]) -> str:
                 lines.append(f"      path: {' -> '.join(finding.path)}")
                 if finding.callers:
                     lines.append(f"      called by: {', '.join(finding.callers[:5])}")
-            if len(findings) > _SHOWN:
-                lines.append(f"    and {len(findings) - _SHOWN} more (use --format json for all)")
+            if len(findings) > shown:
+                lines.append(f"    and {len(findings) - shown} more (use --format json for all)")
         if change.safe_path:
             lines += ["", "  A safer way"]
             lines += [f"    {n}. {step}" for n, step in enumerate(change.safe_path, 1)]
@@ -91,6 +94,7 @@ def to_markdown(report: Report, sources: Mapping[str, bytes]) -> str:
             f"`{where.file}:{where.line}`",
         ]
         for status, findings in _grouped(change):
+            shown = _SHOWN.get(status, _SHOWN_BY_DEFAULT)
             if status is Status.RESOLVED:
                 uses = _count(len(findings), "use")
                 lines += ["", f"**Resolved:** {uses} removed by the new code."]
@@ -102,7 +106,7 @@ def to_markdown(report: Report, sources: Mapping[str, bytes]) -> str:
                 "| Location | Code | Why | Severity | Confidence |",
                 "|---|---|---|---|---|",
             ]
-            for finding in findings[:_SHOWN]:
+            for finding in findings[:shown]:
                 code = "" if status is Status.DEPLOY_ORDER_RISK else _code(sources, finding)
                 cells = [
                     f"`{_place(finding)}`",
@@ -112,8 +116,8 @@ def to_markdown(report: Report, sources: Mapping[str, bytes]) -> str:
                     finding.confidence,
                 ]
                 lines.append("| " + " | ".join(cells) + " |")
-            if len(findings) > _SHOWN:
-                lines += ["", f"And {len(findings) - _SHOWN} more."]
+            if len(findings) > shown:
+                lines += ["", f"And {len(findings) - shown} more."]
         if change.safe_path:
             lines += ["", "<details><summary>A safer way to make this change</summary>", ""]
             lines += [f"{n}. {_escape(step)}" for n, step in enumerate(change.safe_path, 1)]
@@ -217,9 +221,11 @@ def _unread_text(report: Report) -> list[str]:
     for title, items in sections:
         if items:
             lines += ["", f"{title} ({len(items)})"]
-            lines += [f"  {i.location.file}:{i.location.line}  {i.reason}" for i in items[:10]]
-            if len(items) > 10:
-                lines.append(f"  and {len(items) - 10} more")
+            lines += [
+                f"  {i.location.file}:{i.location.line}  {i.reason}" for i in items[:_SHOWN_UNREAD]
+            ]
+            if len(items) > _SHOWN_UNREAD:
+                lines.append(f"  and {len(items) - _SHOWN_UNREAD} more (--format json lists all)")
     return lines
 
 
