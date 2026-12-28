@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import PurePath
 
 from tree_sitter import Node
@@ -28,6 +27,7 @@ from migrascope.migrations.python_source import (
     walk,
 )
 from migrascope.migrations.sql import parse_sql
+from migrascope.schema.state import Column, Field, Model, ProjectState, Table
 
 # Understood operations that cannot invalidate a table or column reference.
 _IGNORED = {
@@ -110,11 +110,21 @@ OPAQUE_REASONS = frozenset(
 _SIZE_ARGUMENTS = ("max_length", "max_digits", "decimal_places")
 
 
-def parse_django(source: bytes, path: str, *, app_label: str | None = None) -> ParsedMigration:
+def parse_django(
+    source: bytes,
+    path: str,
+    *,
+    app_label: str | None = None,
+    label_known: bool = False,
+    state: ProjectState | None = None,
+) -> ParsedMigration:
     """Parse one migration file.
 
+    ``state`` is the schema left by earlier migrations. It fills in what this file cannot
+    show, and is updated in place.
+
     The app label defaults to the directory above ``migrations/``, which an AppConfig can
-    override, so table names built from it are reported as assumed.
+    override, so table names built from it are reported as assumed unless ``label_known``.
     """
     result = ParsedMigration(path)
     root = parse_python(source)
@@ -148,7 +158,7 @@ def parse_django(source: bytes, path: str, *, app_label: str | None = None) -> P
     assert body is not None
     label = app_label or PurePath(path).parent.parent.name
     local_classes = {text(n) for c in _classes(root) if (n := c.child_by_field_name("name"))}
-    reader = _Reader(result, label, Constants(root, body), local_classes)
+    reader = _Reader(result, label, Constants(root, body), local_classes, state, label_known)
     reader.read_class(body, line(migration))
     reader.flag_outside_changes(root)
     return result
@@ -184,38 +194,23 @@ def _mentions_operations(node: Node) -> bool:
     return any(n.type == "identifier" and text(n) == "operations" for n in walk(node))
 
 
-@dataclass(slots=True)
-class _Field:
-    column: str | None
-    type: str | None = None
-    many_to_many: bool = False
-    # Set through db_column, so it survives a field rename.
-    explicit: bool = False
-    # The column name rests on a convention this field class may not follow.
-    assumed: bool = False
-
-
-@dataclass(slots=True)
-class _Model:
-    """What this file has established about a model so far."""
-
-    table: str | None = None
-    # Set through db_table, so it survives a model rename.
-    explicit: bool = False
-    # Proxy or unmanaged: Django never touches a table for it.
-    unmanaged: bool = False
-    fields: dict[str, _Field] = field(default_factory=dict)
-
-
 class _Reader:
     def __init__(
-        self, result: ParsedMigration, app: str, constants: Constants, local_classes: set[str]
+        self,
+        result: ParsedMigration,
+        app: str,
+        constants: Constants,
+        local_classes: set[str],
+        state: ProjectState | None,
+        label_known: bool,
     ) -> None:
+        self.label_known = label_known
         self.result = result
         self.app = app
         self.constants = constants
         self.local_classes = local_classes
-        self.models: dict[str, _Model] = {}
+        self.state = state if state is not None else ProjectState()
+        self.models = self.state.models
         self.active: set[int] = set()
 
     # Finding operations
@@ -320,14 +315,18 @@ class _Reader:
         if name is None:
             self._dynamic(node, "CreateModel")
             return
-        model = _Model()
+        model = Model(name, complete=True)
         fields = args.get(1, "fields")
         fields = self.constants.resolve(fields) if fields is not None else None
         for pair in children(fields) if fields is not None else []:
             parts = children(pair) if pair.type == "tuple" else []
             field_name = self.constants.string(parts[0]) if len(parts) == 2 else None
-            if field_name is not None:
-                model.fields[field_name.value.lower()] = self._field(field_name.value, parts[1])
+            if field_name is None:
+                model.complete = False
+                continue
+            model.fields[field_name.value.lower()] = self._field(field_name.value, parts[1])
+        if fields is None or fields.type not in ("list", "tuple"):
+            model.complete = False
         options = args.get(2, "options")
         options = self.constants.resolve(options) if options is not None else None
         model.table = self._default_table(name)
@@ -343,8 +342,36 @@ class _Reader:
             elif key.value in ("proxy", "managed"):
                 model.unmanaged |= self.constants.boolean(value) is (key.value == "proxy")
         if scope is not Scope.DATABASE:
-            self.models[name.lower()] = model
+            self.models[self._key(name)] = model
+        if scope is not Scope.STATE and model.table is not None and not model.unmanaged:
+            self._create_table(name, model)
         self._ignored(node, "CreateModel", name)
+
+    def _create_table(self, name: str, model: Model) -> None:
+        assert model.table is not None
+        columns = {}
+        for field in model.fields.values():
+            if field.column is not None:
+                columns[field.column] = Column(field.type, field.nullable)
+            elif field.many_to_many:
+                self._create_join_table(name, model.table, field)
+        self.state.database.tables[model.table] = Table(columns, complete=model.complete)
+
+    def _create_join_table(self, model: str, table: str, field: Field) -> None:
+        if field.join_table is None:
+            return
+        name = field.join_table = field.join_table.format(table=table)
+        source = model.lower()
+        target = (field.target or "").rsplit(".", 1)[-1].lower()
+        if target in ("self", source):
+            ends = [f"from_{source}_id", f"to_{source}_id"]
+        else:
+            ends = [f"{source}_id", f"{target}_id"]
+        # A target such as settings.AUTH_USER_MODEL hides one of the column names.
+        known = target not in ("", "auth_user_model")
+        columns = {"id": Column("AutoField", False)}
+        columns.update({end: Column("ForeignKey", False) for end in ends})
+        self.state.database.tables[name] = Table(columns, complete=known)
 
     def _delete_model(self, node: Node, args: Arguments, scope: Scope) -> None:
         name = self._string(args, 0, "name")
@@ -354,7 +381,7 @@ class _Reader:
         table, assumed = self._table(name)
         self._change(Operation.DROP_TABLE, node, scope, table=table, model=name, assumed=assumed)
         if scope is not Scope.DATABASE:
-            self.models.pop(name.lower(), None)
+            self.models.pop(self._key(name), None)
 
     def _rename_model(self, node: Node, args: Arguments, scope: Scope) -> None:
         old = self._string(args, 0, "old_name")
@@ -362,7 +389,7 @@ class _Reader:
         if old is None or new is None:
             self._dynamic(node, "RenameModel")
             return
-        known = self.models.get(old.lower())
+        known = self.models.get(self._key(old))
         table, assumed = self._table(old)
         new_table: str | None = self._default_table(new)
         if known is not None and known.explicit:
@@ -382,9 +409,22 @@ class _Reader:
             new_model=new,
             assumed=assumed,
         )
+        if known is not None and scope is not Scope.STATE and table and new_table:
+            self._rename_join_tables(known, table, new_table)
         if known is not None and scope is not Scope.DATABASE:
             known.table = new_table
-            self.models[new.lower()] = self.models.pop(old.lower())
+            known.name = new
+            self.models[self._key(new)] = self.models.pop(self._key(old))
+
+    def _rename_join_tables(self, model: Model, old: str, new: str) -> None:
+        tables = self.state.database.tables
+        for field in model.fields.values():
+            if field.join_table is None or not field.join_table.startswith(f"{old}_"):
+                continue
+            renamed = new + field.join_table.removeprefix(old)
+            if field.join_table in tables:
+                tables[renamed] = tables.pop(field.join_table)
+            field.join_table = renamed
 
     def _alter_table(self, node: Node, args: Arguments, scope: Scope) -> None:
         name = self._string(args, 0, "name")
@@ -410,8 +450,11 @@ class _Reader:
             model=name,
             assumed=assumed,
         )
+        known = self.models.get(self._key(name))
+        if known is not None and scope is not Scope.STATE and table:
+            self._rename_join_tables(known, table, new_table)
         if scope is not Scope.DATABASE:
-            model = self.models.setdefault(name.lower(), _Model())
+            model = self.models.setdefault(self._key(name), Model(name))
             model.table = new_table
             model.explicit = target.type != "none"
 
@@ -451,8 +494,14 @@ class _Reader:
             new_field=new,
             assumed=assumed,
         )
+        if known is not None and known.join_table and scope is not Scope.STATE and table:
+            tables = self.state.database.tables
+            renamed = f"{table}_{new}"
+            if known.join_table in tables:
+                tables[renamed] = tables.pop(known.join_table)
+            known.join_table = renamed
         if known is not None and scope is not Scope.DATABASE:
-            fields = self.models[model.lower()].fields
+            fields = self.models[self._key(model)].fields
             fields.pop(old.lower())
             known.column = new_column
             fields[new.lower()] = known
@@ -478,8 +527,10 @@ class _Reader:
             field=name,
             assumed=assumed,
         )
+        if known is not None and known.join_table and scope is not Scope.STATE:
+            self.state.database.tables.pop(known.join_table, None)
         if known is not None and scope is not Scope.DATABASE:
-            self.models[model.lower()].fields.pop(name.lower())
+            self.models[self._key(model)].fields.pop(name.lower())
 
     def _add_field(self, node: Node, args: Arguments, scope: Scope) -> None:
         self._define_field(node, args, scope, "AddField")
@@ -504,9 +555,8 @@ class _Reader:
         table, assumed = self._table(model)
         if new.assumed:
             assumed += ("column",)
-        null = options.keyword.get("null")
-        nullable = self.constants.boolean(null) is True or new.type == "NullBooleanField"
-        unclear = options.has_splat or (null is not None and self.constants.boolean(null) is None)
+        nullable = new.nullable is True
+        unclear = new.nullable is None
 
         def emit(kind: Operation, *, unknown: tuple[str, ...] = ()) -> None:
             self._change(
@@ -521,12 +571,17 @@ class _Reader:
                 field=name,
                 assumed=assumed,
                 unknown=unknown + (("nullability",) if unclear else ()),
+                nullable=new.nullable,
             )
 
         if scope is not Scope.DATABASE:
-            self.models.setdefault(model.lower(), _Model()).fields[name.lower()] = new
+            self.models.setdefault(self._key(model), Model(model)).fields[name.lower()] = new
         if new.many_to_many:
             # Stored in a join table, so the model's own table gains no column.
+            if operation == "AddField" and scope is not Scope.STATE and table:
+                self._create_join_table(model, table, new)
+            elif previous is not None:
+                new.join_table = previous.join_table
             self._ignored(node, operation, model, name)
             return
 
@@ -559,8 +614,9 @@ class _Reader:
                 Operation.CHANGE_TYPE,
                 unknown=("old_type", "old_column") if previous is None else (),
             )
-        if not nullable:
-            emit(Operation.SET_NOT_NULL, unknown=("old_nullability",))
+        if not nullable and (previous is None or previous.nullable is not False):
+            known_before = previous is not None and previous.nullable is not None
+            emit(Operation.SET_NOT_NULL, unknown=() if known_before else ("old_nullability",))
 
     def _run_sql(self, node: Node, args: Arguments, scope: Scope) -> None:
         sql = args.get(0, "sql")
@@ -593,6 +649,7 @@ class _Reader:
             self.result.path,
             first_line=value.line,
             single_line=not value.follows_source,
+            database=self.state.database,
         )
         self.result.changes.extend(parsed.changes)
         self.result.unresolved.extend(parsed.unresolved)
@@ -615,27 +672,38 @@ class _Reader:
         value = self.constants.string(args.get(position, name))
         return value.value if value is not None else None
 
+    def _key(self, model: str) -> tuple[str, str]:
+        return self.app, model.lower()
+
     def _default_table(self, model: str) -> str:
         return f"{self.app}_{model.lower()}"
 
     def _table(self, model: str) -> tuple[str | None, tuple[str, ...]]:
-        known = self.models.get(model.lower())
+        known = self.models.get(self._key(model))
         if known is not None and known.table is not None:
-            return known.table, () if known.explicit else ("table",)
+            certain = known.explicit or (self.label_known and known.complete)
+            return known.table, () if certain else ("table",)
         return self._default_table(model), ("table",)
 
-    def _known_field(self, model: str, name: str) -> _Field | None:
-        known = self.models.get(model.lower())
+    def _known_field(self, model: str, name: str) -> Field | None:
+        known = self.models.get(self._key(model))
         return known.fields.get(name.lower()) if known is not None else None
 
-    def _field(self, name: str, node: Node) -> _Field:
+    def _field(self, name: str, node: Node) -> Field:
         node = self.constants.resolve(node)
         if node.type != "call":
-            return _Field(column=name, assumed=True)
+            return Field(column=name, assumed=True)
         kind, _ = callee(node)
         args = arguments(node)
         if kind in _MANY_TO_MANY:
-            return _Field(column=None, type=kind, many_to_many=True)
+            through = args.keyword.get("through")
+            return Field(
+                column=None,
+                type=kind,
+                many_to_many=True,
+                target=self._target(args),
+                join_table=f"{{table}}_{name}" if through is None else None,
+            )
         # Subclasses such as TreeForeignKey keep the parent's column naming.
         relation = kind in _RELATIONS or (kind or "").endswith(("ForeignKey", "OneToOneField"))
         column = f"{name}_id" if relation else name
@@ -647,12 +715,29 @@ class _Reader:
             column = value.value if value is not None else column
             assumed = value is None
         sizes = [f"{k}={text(args.keyword[k])}" for k in _SIZE_ARGUMENTS if k in args.keyword]
-        return _Field(
+        return Field(
             column,
             f"{kind}({', '.join(sizes)})" if sizes else kind,
+            nullable=self._nullable(kind, args),
             explicit=explicit,
             assumed=assumed,
+            target=self._target(args) if relation else None,
         )
+
+    def _nullable(self, kind: str | None, args: Arguments) -> bool | None:
+        null = args.keyword.get("null")
+        if kind == "NullBooleanField":
+            return True
+        if null is None:
+            return None if args.has_splat else False
+        return self.constants.boolean(null)
+
+    def _target(self, args: Arguments) -> str | None:
+        node = args.get(0, "to")
+        if node is None:
+            return None
+        value = self.constants.string(node)
+        return value.value if value is not None else text(node)
 
     def _location(self, node: Node) -> Location:
         return Location(self.result.path, line(node))
@@ -675,29 +760,30 @@ class _Reader:
         new_field: str | None = None,
         assumed: tuple[str, ...] = (),
         unknown: tuple[str, ...] = (),
+        nullable: bool | None = None,
     ) -> None:
-        known = self.models.get(model.lower()) if model is not None else None
+        known = self.models.get(self._key(model)) if model is not None else None
         if known is not None and known.unmanaged and scope is Scope.BOTH:
             scope = Scope.STATE
-        self.result.changes.append(
-            SchemaChange(
-                operation=operation,
-                location=self._location(node),
-                scope=scope,
-                table=table,
-                new_table=new_table,
-                column=column,
-                new_column=new_column,
-                old_type=old_type,
-                new_type=new_type,
-                model=model,
-                new_model=new_model,
-                field=field,
-                new_field=new_field,
-                assumed=assumed,
-                unknown=unknown,
-            )
+        change = SchemaChange(
+            operation=operation,
+            location=self._location(node),
+            scope=scope,
+            table=table,
+            new_table=new_table,
+            column=column,
+            new_column=new_column,
+            old_type=old_type,
+            new_type=new_type,
+            model=model,
+            new_model=new_model,
+            field=field,
+            new_field=new_field,
+            assumed=assumed,
+            unknown=unknown,
         )
+        self.result.changes.append(change)
+        self.state.database.apply(change, nullable=nullable)
 
     def _dynamic(self, node: Node, operation: str) -> None:
         self._unresolved(node, "arguments are missing or computed", operation)

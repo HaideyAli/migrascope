@@ -60,6 +60,47 @@ class SchemaChange:
     unknown: tuple[str, ...] = ()
 
 
+class Access(StrEnum):
+    READ = "read"
+    WRITE = "write"
+    DEFINE = "define"
+
+
+class ReferenceKind(StrEnum):
+    SQL = "sql"
+    ORM = "orm"
+    MODEL = "model"
+
+
+class Confidence(StrEnum):
+    # The exact table and column are known.
+    HIGH = "high"
+    # The model, or the only possible table, was inferred.
+    MEDIUM = "medium"
+    # Several tables are possible, or part of the reference is dynamic.
+    LOW = "low"
+
+
+# Stands for every column of a table, as in SELECT * or INSERT without a column list.
+ALL_COLUMNS = "*"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Reference:
+    """A place in the code that uses a table, or one of its columns."""
+
+    location: Location
+    table: str
+    # None when only the table itself is named.
+    column: str | None
+    access: Access
+    kind: ReferenceKind
+    confidence: Confidence
+    # How the table and column were worked out, for the person reading the report.
+    resolution: str
+    symbol: str | None = None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Unresolved:
     """Something that may change the schema but could not be interpreted."""
