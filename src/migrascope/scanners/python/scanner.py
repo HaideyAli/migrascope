@@ -1,0 +1,1763 @@
+"""Database references in Python code.
+
+One pass over each file does two jobs at once: it works out what expressions evaluate to, and
+records a reference wherever a model, field or SQL string is used. Every node is visited once,
+so nothing is reported twice.
+
+Inference is deliberately shallow. It follows assignments, annotations, loops, ``self`` and
+return values. Anything else becomes a LOW confidence reference or an Unresolved record.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+
+from tree_sitter import Node
+
+from migrascope.core.types import (
+    ANY_TABLE,
+    Access,
+    Confidence,
+    Location,
+    Reference,
+    ReferenceKind,
+    Unresolved,
+)
+from migrascope.migrations.python_source import (
+    PLACEHOLDER,
+    Arguments,
+    arguments,
+    children,
+    line,
+    parse_python,
+    template,
+    text,
+    walk,
+)
+from migrascope.scanners.python.models import ModelField, ModelIndex, ModelInfo, ModelKey
+from migrascope.scanners.python.project import (
+    Module,
+    Project,
+    Symbol,
+    base_nodes,
+    class_members,
+    imported_names,
+)
+from migrascope.scanners.python.types import (
+    UNKNOWN,
+    Bound,
+    Certainty,
+    Instance,
+    Many,
+    ModelClass,
+    Named,
+    Object,
+    Pair,
+    Query,
+    Row,
+    Type,
+    Types,
+    items,
+    many,
+    stored,
+    union,
+)
+from migrascope.scanners.sql import scan_sql
+from migrascope.schema.state import Database
+
+_RETURNS_QUERY = {
+    "all", "filter", "exclude", "order_by", "select_related", "prefetch_related", "annotate",
+    "alias", "distinct", "only", "defer", "using", "select_for_update", "reverse", "none",
+    "extra", "union", "intersection", "difference", "get_queryset", "complex_filter", "db_manager",
+}  # fmt: skip
+_RETURNS_INSTANCE = {
+    "get", "first", "last", "earliest", "latest", "create", "aget", "afirst", "alast", "acreate",
+    "raw_get",
+}  # fmt: skip
+_RETURNS_PAIR = {"get_or_create", "update_or_create", "aget_or_create", "aupdate_or_create"}
+_RETURNS_NOTHING_USEFUL = {
+    "count", "exists", "delete", "update", "aggregate", "acount", "aexists", "adelete", "aupdate",
+    "bulk_update", "explain", "set", "add", "remove", "clear", "aset", "aadd", "aremove",
+}  # fmt: skip
+# Keyword arguments are lookups that read.
+_LOOKUP_METHODS = {
+    "filter", "exclude", "get", "aget", "complex_filter", "get_or_create", "update_or_create",
+    "aget_or_create", "aupdate_or_create",
+}  # fmt: skip
+_WRITE_METHODS = {"create", "acreate", "update", "aupdate"}
+# Positional strings name fields.
+_NAME_METHODS = {
+    "values", "values_list", "order_by", "only", "defer", "select_related", "prefetch_related",
+    "distinct", "dates", "datetimes", "earliest", "latest",
+}  # fmt: skip
+_NAME_KEYWORDS = {
+    "update_fields", "fields", "unique_fields", "field_name", "defaults", "create_defaults",
+}  # fmt: skip
+_EXPRESSIONS = {
+    "F", "Count", "Sum", "Avg", "Max", "Min", "StdDev", "Variance", "ArrayAgg", "StringAgg",
+    "JSONBAgg", "BoolAnd", "BoolOr", "BitAnd", "BitOr", "Coalesce", "Concat", "Lower", "Upper",
+    "Length", "Cast", "Greatest", "Least", "Extract", "Trunc", "TruncDate", "TruncDay",
+    "TruncHour", "TruncMonth", "TruncWeek", "TruncYear", "ExtractYear", "Substr", "Trim",
+    "Replace", "NullIf", "Abs", "Round", "Floor", "Ceil", "OuterRef", "SearchVector", "Prefetch",
+    "FilteredRelation", "KeyTextTransform", "KeyTransform", "OrderBy", "Collate", "Lag", "Lead",
+    "FirstValue", "LastValue", "TrigramSimilarity", "Index", "GinIndex", "GistIndex", "BTreeIndex",
+    "BrinIndex", "HashIndex", "UniqueConstraint", "CheckConstraint", "ExclusionConstraint",
+}  # fmt: skip
+# Of those, only the first positional string is a field name.
+_FIRST_ONLY = {
+    "Cast",
+    "Replace",
+    "Extract",
+    "KeyTextTransform",
+    "KeyTransform",
+    "Substr",
+    "Prefetch",
+}
+_META_NAMES = {
+    "fields", "exclude", "ordering", "unique_together", "index_together", "order_with_respect_to",
+    "get_latest_by", "indexes", "constraints", "extra_kwargs", "widgets", "labels", "help_texts",
+    "error_messages", "field_classes", "only_fields", "exclude_fields", "read_only_fields",
+    "filter_fields", "localized_fields",
+}  # fmt: skip
+_OPTION_NAMES = {
+    "list_display", "list_display_links", "list_filter", "list_editable", "list_select_related",
+    "search_fields", "ordering", "readonly_fields", "raw_id_fields", "autocomplete_fields",
+    "date_hierarchy", "filter_horizontal", "filter_vertical", "radio_fields", "fields", "exclude",
+    "fieldsets", "prepopulated_fields", "sortable_by", "show_facets", "filterset_fields",
+    "ordering_fields", "lookup_field", "slug_field", "fk_name", "filter_fields",
+}  # fmt: skip
+_EXECUTE = {
+    "execute",
+    "executemany",
+    "execute_values",
+    "execute_batch",
+    "raw",
+    "RawSQL",
+    "aexecute",
+}
+_SQL_TEXT = re.compile(
+    r"\s*(?:--[^\n]*\n\s*)*(?:SELECT\s.*?\bFROM\b|UPDATE\s+\S+(?:\s+\S+){0,2}\s+SET\b|INSERT\s+INTO\b"
+    r"|DELETE\s+FROM\b|WITH\s+(?:RECURSIVE\s+)?\w+.*?\bAS\s*\("
+    r"|(?:CREATE|ALTER|DROP)\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW)\b|TRUNCATE\s)",
+    re.IGNORECASE | re.DOTALL,
+)
+_LIST_ANNOTATIONS = {
+    "list", "List", "set", "Set", "frozenset", "FrozenSet", "Sequence", "Iterable", "Iterator",
+    "Collection", "AbstractSet", "MutableSequence", "Generator", "AsyncIterator", "AsyncIterable",
+    "deque", "ValuesView", "KeysView",
+}  # fmt: skip
+_QUERY_ANNOTATIONS = {"QuerySet", "BaseQuerySet", "Manager", "BaseManager", "RelatedManager"}
+_WRAPPERS = {
+    "Optional", "Annotated", "ClassVar", "Final", "Required", "NotRequired", "Awaitable",
+    "Coroutine", "Promise", "Union",
+}  # fmt: skip
+_COPIES = {
+    "list",
+    "set",
+    "sorted",
+    "tuple",
+    "reversed",
+    "frozenset",
+    "iter",
+    "filter_none",
+    "deepcopy",
+    "copy",
+}
+_BUILTINS = {"int", "str", "bool", "float", "bytes", "dict", "list", "set", "tuple", "None"}
+_DEPTH = 4
+
+
+@dataclass(slots=True)
+class FileScan:
+    references: list[Reference] = field(default_factory=list)
+    unresolved: list[Unresolved] = field(default_factory=list)
+
+
+class PythonScanner:
+    """Scans files of one project. Results for a file do not depend on scan order."""
+
+    def __init__(self, project: Project, index: ModelIndex, database: Database) -> None:
+        self.project = project
+        self.index = index
+        self.database = database
+        self._returns: dict[tuple[tuple[str, int], str], Types] = {}
+        self._members: dict[tuple[tuple[str, int], str], Types] = {}
+        self._running: set[object] = set()
+        self._hints: dict[str, ModelKey | None] = {}
+        self._admin: dict[str, dict[str, Types]] = {}
+        self._snake: dict[str, set[ModelKey]] = {}
+        for model in index.models.values():
+            if not model.abstract:
+                self._snake.setdefault(snake_case(model.name), set()).add(model.key)
+
+    def scan(self, path: str) -> FileScan:
+        visitor = _Visitor(self, self.project.module(path))
+        visitor.block(visitor.module.root)
+        return visitor.result()
+
+    # Answers that need code elsewhere, worked out silently and remembered.
+
+    def hint(self, name: str) -> Types:
+        """Guess a model from a variable name. Only a name that fits one model counts."""
+        name = name.lstrip("_").rstrip("0123456789_")
+        if name in ("user", "requestor", "request_user") and self.index.user_model is not None:
+            return (Instance(self.index.user_model, Certainty.GUESS),)
+        for candidate, plural in ((name, False), *((s, True) for s in _singular(name))):
+            found = self._snake.get(candidate, set())
+            if len(found) == 1:
+                guess = Instance(next(iter(found)), Certainty.GUESS)
+                return (Many((guess,)),) if plural else (guess,)
+        return UNKNOWN
+
+    def returns(self, symbol: Symbol, owner: Type | None, depth: int) -> Types:
+        """What calling a project function gives back."""
+        assert symbol.module is not None and symbol.node is not None
+        key = (symbol.key, repr(_identity(owner)))
+        if key in self._returns:
+            return self._returns[key]
+        if key in self._running or depth > _DEPTH:
+            return UNKNOWN
+        self._running.add(key)
+        visitor = _Visitor(self, symbol.module, silent=True, depth=depth + 1)
+        annotation = symbol.node.child_by_field_name("return_type")
+        result = visitor.annotation(annotation) if annotation is not None else UNKNOWN
+        if not result and (annotation is None or owner is not None):
+            result = visitor.run_function(symbol.node, owner)
+        self._running.discard(key)
+        self._returns[key] = result
+        return result
+
+    def member(self, symbol: Symbol, name: str, depth: int) -> Types:
+        """An attribute of an instance of a project class."""
+        key = (symbol.key, name)
+        if key in self._members:
+            return self._members[key]
+        if key in self._running or depth > _DEPTH:
+            return UNKNOWN
+        self._running.add(key)
+        result = self._find_member(symbol, name, depth)
+        self._running.discard(key)
+        self._members[key] = result
+        return result
+
+    def _find_member(self, symbol: Symbol, name: str, depth: int) -> Types:
+        for current in self.index._chain(symbol)[0]:
+            assert current.module is not None and current.node is not None
+            visitor = _Visitor(self, current.module, silent=True, depth=depth + 1)
+            node = class_members(current.node).get(name)
+            if node is not None and node.type == "function_definition":
+                found = Symbol(f"{current.name}.{name}", current.module, node)
+                if _is_property(node):
+                    return self.returns(found, Object(symbol), depth + 1)
+                return (Bound(found, Object(symbol)),)
+            if node is not None:
+                return visitor.assigned(node)
+            start = class_members(current.node).get("__init__")
+            if start is None or start.type != "function_definition":
+                continue
+            result = visitor.instance_attribute(start, name, Object(symbol))
+            if result:
+                return result
+        return UNKNOWN
+
+    def registered(self, module: Module) -> dict[str, Types]:
+        """Admin classes registered with ``admin.site.register(Model, Admin)``."""
+        if module.path not in self._admin:
+            found: dict[str, Types] = {}
+            if b".register(" in self.project.files[module.path]:
+                visitor = _Visitor(self, module, silent=True)
+                for node in walk(module.root):
+                    if node.type != "call" or not text(node).startswith("admin.site.register("):
+                        continue
+                    args = arguments(node)
+                    admin = args.get(1, "admin_class")
+                    if args.positional and admin is not None:
+                        found[text(admin)] = visitor.visit(args.positional[0])
+            self._admin[module.path] = found
+        return self._admin[module.path]
+
+
+@dataclass(slots=True)
+class _Class:
+    """The class whose body or methods are being read."""
+
+    node: Node
+    symbol: Symbol | None
+    # The type of ``self``.
+    instance: Types = UNKNOWN
+    # The model a form, serializer, admin or view is about.
+    subject: Types = UNKNOWN
+
+
+class _Visitor:
+    def __init__(
+        self,
+        scanner: PythonScanner,
+        module: Module,
+        *,
+        silent: bool = False,
+        depth: int = 0,
+    ) -> None:
+        self.scanner = scanner
+        self.project = scanner.project
+        self.index = scanner.index
+        self.module = module
+        self.silent = silent
+        self.depth = depth
+        self.scopes: list[dict[str, Types]] = [{}]
+        self.classes: list[_Class] = []
+        self.symbols: list[str] = []
+        # Models that bare field names refer to, innermost last.
+        self.context: list[list[tuple[ModelKey, Certainty, frozenset[str]]]] = []
+        self.returned: list[Types] = []
+        self.branch = 0
+        self._references: dict[object, Reference] = {}
+        self._unresolved: dict[object, Unresolved] = {}
+
+    def result(self) -> FileScan:
+        def place(item: Reference | Unresolved) -> tuple[int, str]:
+            return item.location.line, repr(item)
+
+        return FileScan(
+            sorted(self._references.values(), key=place),
+            sorted(self._unresolved.values(), key=place),
+        )
+
+    # Silent helpers used by the scanner
+
+    def run_function(self, node: Node, owner: Type | None) -> Types:
+        body = node.child_by_field_name("body")
+        if body is None or body.end_byte - body.start_byte > 6000:
+            return UNKNOWN
+        self._enter_function(node, (owner,) if owner is not None else UNKNOWN)
+        self.block(body)
+        return stored(union(*self.returned))
+
+    def instance_attribute(self, start: Node, name: str, owner: Type) -> Types:
+        self._enter_function(start, (owner,))
+        for node in walk(start):
+            if node.type != "assignment":
+                continue
+            left = node.child_by_field_name("left")
+            if left is not None and text(left) == f"self.{name}":
+                return self.assigned(node)
+        return UNKNOWN
+
+    def assigned(self, node: Node) -> Types:
+        annotation = node.child_by_field_name("type")
+        if annotation is not None:
+            result = self.annotation(annotation)
+            if result:
+                return result
+        value = node.child_by_field_name("right")
+        return stored(self.visit(value)) if value is not None else UNKNOWN
+
+    # Recording
+
+    def _refer(
+        self,
+        node: Node,
+        model: ModelInfo,
+        item: ModelField | None,
+        access: Access,
+        certainty: Certainty,
+        resolution: str,
+        kind: ReferenceKind = ReferenceKind.ORM,
+    ) -> None:
+        if self.silent:
+            return
+        if item is not None and item.parts:
+            for part in item.parts:
+                found = self.index.field(model.key, part)
+                if found is not None and not found[1].parts:
+                    self._refer(
+                        node, *found, access, certainty, f"{resolution}, through {item.name}", kind
+                    )
+        confidence = (Confidence.LOW, Confidence.MEDIUM, Confidence.HIGH)[certainty]
+        for owner in self.index.concrete(model.key):
+            self._record(
+                Reference(
+                    location=Location(self.module.path, line(node)),
+                    table=owner.table,
+                    column=item.column if item is not None else None,
+                    access=access,
+                    kind=kind,
+                    confidence=confidence,
+                    resolution=resolution,
+                    symbol=".".join(self.symbols) or None,
+                    model=f"{owner.key[0]}.{owner.name}",
+                    field=item.name if item is not None else None,
+                )
+            )
+
+    def _record(self, reference: Reference) -> None:
+        """Keep the most confident reference when one line names the same thing twice."""
+        key = (
+            reference.location,
+            reference.table,
+            reference.column,
+            reference.field,
+            reference.access,
+            reference.kind,
+        )
+        order = list(Confidence)
+        known = self._references.get(key)
+        if known is None or order.index(reference.confidence) < order.index(known.confidence):
+            self._references[key] = reference
+
+    def _cannot(self, node: Node, reason: str, operation: str | None = None) -> None:
+        if self.silent:
+            return
+        location = Location(self.module.path, line(node))
+        self._unresolved[location, reason] = Unresolved(
+            location=location, reason=reason, operation=operation
+        )
+
+    # Scopes
+
+    def _bind(self, name: str, types: Types) -> None:
+        types = stored(types)
+        scope = self.scopes[-1]
+        # Either branch of an if may have run, so both possibilities stay open.
+        scope[name] = union(scope[name], types) if self.branch and scope.get(name) else types
+
+    def _lookup(self, name: str) -> Types | None:
+        for scope in reversed(self.scopes):
+            if name in scope:
+                return scope[name]
+        return None
+
+    def _named(self, symbol: Symbol | None) -> Types:
+        if symbol is None:
+            return UNKNOWN
+        if symbol.is_class:
+            model = self.index.by_class.get(symbol.key)
+            return (ModelClass(model.key),) if model is not None else (Named(symbol),)
+        if symbol.node is not None and symbol.node.type == "assignment":
+            return self._module_value(symbol)
+        return (Named(symbol),)
+
+    def _module_value(self, symbol: Symbol) -> Types:
+        assert symbol.module is not None and symbol.node is not None
+        key = (symbol.key, "")
+        cache = self.scanner._members
+        if key not in cache and key not in self.scanner._running and self.depth <= _DEPTH:
+            self.scanner._running.add(key)
+            visitor = _Visitor(self.scanner, symbol.module, silent=True, depth=self.depth + 1)
+            cache[key] = visitor.assigned(symbol.node)
+            self.scanner._running.discard(key)
+        return cache.get(key, UNKNOWN)
+
+    # Statements
+
+    def block(self, node: Node) -> None:
+        for child in children(node):
+            self.visit(child)
+
+    def visit(self, node: Node | None) -> Types:
+        if node is None:
+            return UNKNOWN
+        handler = _VISITORS.get(node.type)
+        if handler is not None:
+            return handler(self, node)
+        for child in node.named_children:
+            self.visit(child)
+        return UNKNOWN
+
+    def _import(self, node: Node) -> Types:
+        for local, target in imported_names(node, self.module.package):
+            if local is None:
+                continue
+            symbol = self.project._absolute(target, set())
+            types = self._named(symbol)
+            if len(self.scopes) > 1:
+                self.scopes[-1][local] = types
+            for found in types:
+                if isinstance(found, ModelClass):
+                    place = next(
+                        (n for n in node.children_by_field_name("name") if local in _words(n)), node
+                    )
+                    self._model_reference(place, found, "imported model")
+        return UNKNOWN
+
+    def _model_reference(self, node: Node, found: ModelClass, resolution: str) -> None:
+        self._refer(
+            node, self.index.models[found.model], None, Access.READ, found.certainty, resolution
+        )
+
+    def _function(self, node: Node) -> Types:
+        name = node.child_by_field_name("name")
+        body = node.child_by_field_name("body")
+        parameters = node.child_by_field_name("parameters")
+        if parameters is not None:
+            for child in children(parameters):
+                self.visit(child.child_by_field_name("value"))
+                self._visit_annotation(child.child_by_field_name("type"))
+                if child.type == "typed_parameter":
+                    self._visit_annotation(child.child_by_field_name("type"))
+        self._visit_annotation(node.child_by_field_name("return_type"))
+        owner = UNKNOWN
+        if (self.classes and self.classes[-1].node.child_by_field_name("body") == node.parent) or (
+            self.classes and node.parent is not None and node.parent.type == "decorated_definition"
+        ):
+            owner = self.classes[-1].instance
+        saved = self.scopes, self.returned, self.branch, self.context
+        self.scopes = [*self.scopes, {}]
+        self.returned, self.branch, self.context = [], 0, []
+        self.symbols.append(text(name) if name is not None else "?")
+        self._enter_function(node, owner, push=False)
+        if body is not None:
+            self.block(body)
+        self.symbols.pop()
+        self.scopes, self.returned, self.branch, self.context = saved
+        return UNKNOWN
+
+    def _enter_function(self, node: Node, owner: Types, *, push: bool = True) -> None:
+        """Bind parameters: ``self``, then annotated ones, then guesses from names."""
+        if push:
+            self.scopes.append({})
+        scope = self.scopes[-1]
+        parameters = node.child_by_field_name("parameters")
+        first = bool(owner)
+        subject = self.classes[-1].subject if self.classes else UNKNOWN
+        for child in children(parameters) if parameters is not None else []:
+            name_node = child.child_by_field_name("name") or (
+                child if child.type == "identifier" else next(iter(child.named_children), None)
+            )
+            if name_node is None or name_node.type != "identifier":
+                continue
+            name = text(name_node)
+            if first and name in ("self", "cls"):
+                scope[name] = owner
+                first = False
+                continue
+            first = False
+            annotation = child.child_by_field_name("type")
+            types = self.annotation(annotation) if annotation is not None else UNKNOWN
+            if not types and annotation is None:
+                if name in ("obj", "root", "instance", "_root") and subject:
+                    types = tuple(Instance(t.model) for t in subject if isinstance(t, ModelClass))
+                else:
+                    types = self.scanner.hint(name)
+            scope[name] = types
+
+    def _class(self, node: Node) -> Types:
+        name = node.child_by_field_name("name")
+        body = node.child_by_field_name("body")
+        for base in base_nodes(node):
+            self.visit(base)
+        if name is None or body is None:
+            return UNKNOWN
+        label = text(name)
+        symbol = Symbol(f"{self.module.name}.{'.'.join([*self.symbols, label])}", self.module, node)
+        model = self.index.by_class.get(symbol.key)
+        current = _Class(node, symbol)
+        if label == "Meta" and self.classes:
+            current = replace(self.classes[-1], node=node)
+        elif model is not None:
+            current.instance = (Instance(model.key, Certainty.EXACT),)
+            current.subject = (ModelClass(model.key),)
+            self._refer(
+                name,
+                model,
+                None,
+                Access.DEFINE,
+                Certainty.EXACT,
+                "model class",
+                ReferenceKind.MODEL,
+            )
+        else:
+            used_by = self.index.query_classes.get(symbol.key)
+            if used_by:
+                current.instance = tuple(Query(key) for key in sorted(used_by)[:4])
+            else:
+                current.instance = (Object(symbol),)
+            current.subject = self._subject(node, label)
+        self.classes.append(current)
+        self.symbols.append(label)
+        saved = self.scopes, self.branch
+        self.scopes, self.branch = [*self.scopes, {}], 0
+        for statement in children(body):
+            if statement.type == "expression_statement":
+                for expression in children(statement):
+                    self._class_assignment(expression, current, model, is_meta=label == "Meta")
+            else:
+                self.visit(statement)
+        self.scopes, self.branch = saved
+        self.symbols.pop()
+        self.classes.pop()
+        return UNKNOWN
+
+    def _subject(self, node: Node, label: str) -> Types:
+        members = class_members(node)
+        meta = members.get("Meta")
+        places = [members]
+        if meta is not None and meta.type == "class_definition":
+            places.append(class_members(meta))
+        for names in places:
+            for option in ("model", "queryset"):
+                chosen = names.get(option)
+                if chosen is not None and chosen.type == "assignment":
+                    found = self._quiet(chosen.child_by_field_name("right"))
+                    classes = tuple(
+                        ModelClass(t.model) for t in found if isinstance(t, ModelClass | Query)
+                    )
+                    if classes:
+                        return classes
+        parent = node.parent
+        if parent is not None and parent.type == "decorated_definition":
+            for decorator in parent.named_children:
+                if decorator.type == "decorator" and "register(" in text(decorator):
+                    call = next((c for c in decorator.named_children if c.type == "call"), None)
+                    if call is not None:
+                        return union(*(self._quiet(n) for n in arguments(call).positional))
+        registered = self.scanner.registered(self.module).get(label, UNKNOWN)
+        return tuple(t for t in registered if isinstance(t, ModelClass))
+
+    def _quiet(self, node: Node | None) -> Types:
+        saved, self.silent = self.silent, True
+        try:
+            return self.visit(node)
+        finally:
+            self.silent = saved
+
+    def _class_assignment(
+        self, node: Node, current: _Class, model: ModelInfo | None, *, is_meta: bool
+    ) -> None:
+        left = node.child_by_field_name("left")
+        value = node.child_by_field_name("right")
+        if node.type != "assignment" or left is None or left.type != "identifier":
+            self.visit(node)
+            return
+        name = text(left)
+        self._visit_annotation(node.child_by_field_name("type"))
+        subjects = [t for t in current.subject if isinstance(t, ModelClass)]
+        if model is not None and value is not None and value.type == "call":
+            item = model.fields.get(name)
+            if item is not None and item.line == line(node) and item.file == self.module.path:
+                self._refer(
+                    left, model, item, Access.DEFINE, Certainty.EXACT, "field definition",
+                    ReferenceKind.MODEL,
+                )  # fmt: skip
+                self._field_definition(value, model, item)
+                return
+        names_fields = name in (_META_NAMES if is_meta else _OPTION_NAMES)
+        if subjects and names_fields and value is not None:
+            with self._about(subjects):
+                self._field_names(value, "class option")
+                self.visit(value)
+            return
+        if subjects and model is None and not is_meta and value is not None:
+            # Forms, serializers and GraphQL types bind a declared attribute to the same field.
+            for subject in subjects:
+                found = self.index.field(subject.model, name)
+                if found is not None:
+                    self._refer(
+                        left, *found, Access.READ, Certainty.INFERRED, "declared for the model"
+                    )
+        types = self.visit(value)
+        self.scopes[-1][name] = types
+
+    def _field_definition(self, call: Node, model: ModelInfo, item: ModelField) -> None:
+        args = arguments(call)
+        target = args.get(0, "to")
+        if item.target_model is not None and target is not None and target.type == "string":
+            self._refer(
+                target, self.index.models[item.target_model], None, Access.READ, Certainty.EXACT,
+                "relation target", ReferenceKind.MODEL,
+            )  # fmt: skip
+        with self._about([ModelClass(model.key)]):
+            for key, value in args.keyword.items():
+                if key.endswith("_field") or key == "through_fields":
+                    self._field_names(value, "field option")
+            self.block(call.child_by_field_name("arguments") or call)
+
+    def _assignment(self, node: Node) -> Types:
+        left = node.child_by_field_name("left")
+        annotation = node.child_by_field_name("type")
+        self._visit_annotation(annotation)
+        types = self.visit(node.child_by_field_name("right"))
+        if annotation is not None:
+            types = self.annotation(annotation) or types
+        if left is not None:
+            self._assign(left, types)
+        return types
+
+    def _assign(self, target: Node, types: Types) -> None:
+        if target.type == "identifier":
+            self._bind(text(target), types or self.scanner.hint(text(target)))
+        elif target.type in ("pattern_list", "tuple_pattern", "list_pattern", "tuple"):
+            parts = children(target)
+            pair = next((t for t in types if isinstance(t, Pair)), None)
+            for position, part in enumerate(parts):
+                if pair is not None and position < len(pair.items):
+                    self._assign(part, pair.items[position])
+                else:
+                    self._assign(part, items(types))
+        elif target.type == "attribute":
+            self._attribute(target, access=Access.WRITE)
+        else:
+            self.visit(target)
+
+    def _augmented(self, node: Node) -> Types:
+        self.visit(node.child_by_field_name("right"))
+        left = node.child_by_field_name("left")
+        if left is not None and left.type == "attribute":
+            self._attribute(left, access=Access.WRITE)
+        elif left is not None and left.type != "identifier":
+            self.visit(left)
+        return UNKNOWN
+
+    def _for(self, node: Node) -> Types:
+        iterable = self.visit(node.child_by_field_name("right"))
+        left = node.child_by_field_name("left")
+        if left is not None:
+            self._assign(left, items(iterable))
+        for key in ("body", "alternative"):
+            child = node.child_by_field_name(key)
+            if child is not None:
+                self._branch(child)
+        return UNKNOWN
+
+    def _branch(self, node: Node) -> None:
+        self.branch += 1
+        self.visit(node)
+        self.branch -= 1
+
+    def _if(self, node: Node) -> Types:
+        condition = node.child_by_field_name("condition")
+        self.visit(condition)
+        # Undone after the branch, so narrowing does not leak past it.
+        narrowed = self._narrow(condition)
+        saved = {name: self._lookup(name) for name in narrowed}
+        consequence = node.child_by_field_name("consequence")
+        self.scopes[-1].update(narrowed)
+        if consequence is not None:
+            self._branch(consequence)
+        for name, types in saved.items():
+            if types is not None and self.scopes[-1].get(name) == narrowed[name]:
+                self.scopes[-1][name] = types
+        for child in node.children_by_field_name("alternative"):
+            self._branch(child)
+        return UNKNOWN
+
+    def _narrow(self, condition: Node | None) -> dict[str, Types]:
+        """isinstance(x, Model) settles what x is."""
+        if condition is None or condition.type != "call":
+            return {}
+        args = arguments(condition).positional
+        if not text(condition).startswith("isinstance(") or len(args) != 2:
+            return {}
+        found = tuple(Instance(t.model) for t in self._quiet(args[1]) if isinstance(t, ModelClass))
+        return {text(args[0]): found} if found and args[0].type == "identifier" else {}
+
+    def _with(self, node: Node) -> Types:
+        for item in children(node):
+            if item.type == "with_clause":
+                for clause in children(item):
+                    value = clause.child_by_field_name("value")
+                    if value is not None and value.type == "as_pattern":
+                        parts = children(value)
+                        types = self.visit(parts[0])
+                        for target in parts[1:]:
+                            for name in children(target) or [target]:
+                                self._assign(name, types)
+                    else:
+                        self.visit(value)
+            else:
+                self.visit(item)
+        return UNKNOWN
+
+    def _return(self, node: Node) -> Types:
+        for child in children(node):
+            self.returned.append(self.visit(child))
+        return UNKNOWN
+
+    def _yield(self, node: Node) -> Types:
+        for child in children(node):
+            self.returned.append(many(self.visit(child)))
+        return UNKNOWN
+
+    # Expressions
+
+    def _identifier(self, node: Node) -> Types:
+        name = text(node)
+        types = self._lookup(name)
+        if types is None:
+            types = self._named(self.project.resolve(self.module, name))
+        for found in types:
+            if isinstance(found, ModelClass):
+                self._model_reference(node, found, "model class")
+        return types
+
+    def _attribute(self, node: Node, access: Access = Access.READ) -> Types:
+        owner_node = node.child_by_field_name("object")
+        name_node = node.child_by_field_name("attribute")
+        if owner_node is None or name_node is None:
+            return UNKNOWN
+        owners = self.visit(owner_node)
+        name = text(name_node)
+        found = [self._member_of(owner, name, name_node, access) for owner in owners]
+        result = union(*found)
+        if not owners:
+            result = self._unknown_attribute(owner_node, name, name_node, access)
+        for item in result:
+            if isinstance(item, ModelClass) and not isinstance(
+                next(iter(owners), None), Instance | Query
+            ):
+                self._model_reference(name_node, item, "model class")
+        return result
+
+    def _member_of(self, owner: Type, name: str, node: Node, access: Access) -> Types:
+        if isinstance(owner, Instance):
+            return self._instance_member(owner, name, node, access)
+        if isinstance(owner, ModelClass):
+            return self._class_member(owner, name, node)
+        if isinstance(owner, Query):
+            if name == "model":
+                return (ModelClass(owner.model),)
+            method = self._query_method(owner, name)
+            return (Bound(method, owner),) if method is not None else UNKNOWN
+        if isinstance(owner, Object):
+            if not owner.symbol.is_class:
+                return UNKNOWN
+            return self.scanner.member(owner.symbol, name, self.depth)
+        if isinstance(owner, Named):
+            if owner.symbol.is_function:
+                return UNKNOWN
+            return self._named(self.project.attribute(owner.symbol, name))
+        return UNKNOWN
+
+    def _instance_member(self, owner: Instance, name: str, node: Node, access: Access) -> Types:
+        found = self.index.field(owner.model, name)
+        if found is not None:
+            model, item = found
+            self._refer(node, model, item, access, owner.certainty, _how(owner, "attribute"))
+            if item.target_model is None or (name.endswith("_id") and name != item.name):
+                return UNKNOWN
+            if item.many_to_many:
+                return (Query(item.target_model, owner.certainty),)
+            return (Instance(item.target_model, owner.certainty),)
+        reverse = self.index.reverse(owner.model, name, lookup=False)
+        if reverse is not None:
+            key, item = reverse
+            self._refer(
+                node, self.index.models[key], item, Access.READ, owner.certainty,
+                _how(owner, "reverse accessor"),
+            )  # fmt: skip
+            if item.one_to_one:
+                return (Instance(key, owner.certainty),)
+            return (Query(key, owner.certainty),)
+        model = self.index.models[owner.model]
+        display = re.fullmatch(r"get_(\w+)_display|get_(?:next|previous)_by_(\w+)", name)
+        if display is not None:
+            base = self.index.field(owner.model, display[1] or display[2])
+            if base is not None:
+                self._refer(
+                    node, *base, Access.READ, owner.certainty, _how(owner, "generated method")
+                )
+            return UNKNOWN
+        if name in model.managers:
+            return (Query(owner.model, owner.certainty),)
+        member = self.index.member(model, name)
+        if member is None or member.node is None:
+            return UNKNOWN
+        if member.is_function:
+            if _is_property(member.node):
+                return self.scanner.returns(member, owner, self.depth)
+            return (Bound(member, owner),)
+        return self._module_value(member)
+
+    def _class_member(self, owner: ModelClass, name: str, node: Node) -> Types:
+        model = self.index.models[owner.model]
+        if name in model.managers:
+            return (Query(owner.model, owner.certainty),)
+        found = self.index.field(owner.model, name)
+        if found is not None:
+            # Model.field is the descriptor, and exists only while the field does.
+            self._refer(node, *found, Access.READ, owner.certainty, "field on the model class")
+            return UNKNOWN
+        reverse = self.index.reverse(owner.model, name, lookup=False)
+        if reverse is not None:
+            self._refer(
+                node, self.index.models[reverse[0]], reverse[1], Access.READ, owner.certainty,
+                "reverse accessor on the model class",
+            )  # fmt: skip
+            return UNKNOWN
+        member = self.index.member(model, name)
+        if member is None:
+            return UNKNOWN
+        if member.is_function:
+            return (Bound(member, owner),)
+        return self._named(member) if member.is_class else self._module_value(member)
+
+    def _query_method(self, owner: Query, name: str) -> Symbol | None:
+        """A method the project adds to this model's manager or queryset."""
+        if name in _RETURNS_QUERY | _RETURNS_INSTANCE | _RETURNS_PAIR | _RETURNS_NOTHING_USEFUL:
+            return None
+        for key, used_by in self.index.query_classes.items():
+            if owner.model not in used_by:
+                continue
+            module = self.project.module(key[0])
+            for class_name, node in module.definitions.items():
+                if node.start_byte == key[1] and node.type == "class_definition":
+                    method = class_members(node).get(name)
+                    if method is not None and method.type == "function_definition":
+                        return Symbol(f"{module.name}.{class_name}.{name}", module, method)
+        return None
+
+    def _unknown_attribute(self, owner: Node, name: str, node: Node, access: Access) -> Types:
+        """An attribute of something with no known type."""
+        last = owner.child_by_field_name("attribute") if owner.type == "attribute" else owner
+        guess = self.scanner.hint(text(last)) if last is not None else UNKNOWN
+        guessed = [t for t in guess if isinstance(t, Instance)]
+        for candidate in guessed:
+            if self.index.field(candidate.model, name) or self.index.reverse(
+                candidate.model, name, lookup=False
+            ):
+                return self._instance_member(candidate, name, node, access)
+        is_call = (
+            node.parent is not None
+            and node.parent.parent is not None
+            and (
+                node.parent.parent.type == "call"
+                and node.parent.parent.child_by_field_name("function") == node.parent
+            )
+        )
+        if not guessed and not is_call and name in self.index.field_names and not self.silent:
+            field_name = name
+            if name.endswith("_id") and not self._is_field(name):
+                field_name = name[:-3]
+            self._record(
+                Reference(
+                    location=Location(self.module.path, line(node)),
+                    table=ANY_TABLE,
+                    column=None,
+                    access=access,
+                    kind=ReferenceKind.ORM,
+                    confidence=Confidence.LOW,
+                    resolution="attribute with a field's name on a value of unknown type",
+                    symbol=".".join(self.symbols) or None,
+                    field=field_name,
+                )
+            )
+        return UNKNOWN
+
+    def _is_field(self, name: str) -> bool:
+        return any(name in model.fields for model in self.index.models.values())
+
+    def _subscript(self, node: Node) -> Types:
+        owners = self.visit(node.child_by_field_name("value"))
+        keys = node.children_by_field_name("subscript")
+        for key in keys:
+            self.visit(key)
+        result: list[Types] = []
+        for owner in owners:
+            if isinstance(owner, Row) and keys:
+                value = self.module.constants.string(keys[0])
+                if value is not None:
+                    context = [(owner.model, owner.certainty, frozenset({value.value}))]
+                    if self.index.field(owner.model, value.value.split("__")[0]):
+                        context = [(owner.model, owner.certainty, frozenset())]
+                    self.context.append(context)
+                    self._lookup_path(keys[0], value.value, Access.READ, "key of a values() row")
+                    self.context.pop()
+            elif isinstance(owner, Query) and any(key.type == "slice" for key in keys):
+                result.append((owner,))
+            elif isinstance(owner, Pair) and keys and keys[0].type == "integer":
+                position = int(text(keys[0])) if text(keys[0]).isdigit() else len(owner.items)
+                if position < len(owner.items):
+                    result.append(owner.items[position])
+            elif isinstance(owner, Many) and any(key.type == "slice" for key in keys):
+                result.append((owner,))
+            else:
+                result.append(items((owner,)))
+        return union(*result)
+
+    def _conditional(self, node: Node) -> Types:
+        parts = [self.visit(child) for child in children(node)]
+        return union(parts[0], parts[2]) if len(parts) == 3 else UNKNOWN
+
+    def _boolean(self, node: Node) -> Types:
+        left = self.visit(node.child_by_field_name("left"))
+        right = self.visit(node.child_by_field_name("right"))
+        return union(left, right)
+
+    def _binary(self, node: Node) -> Types:
+        if self._sql_string(node):
+            return UNKNOWN
+        left = self.visit(node.child_by_field_name("left"))
+        right = self.visit(node.child_by_field_name("right"))
+        # Querysets combine with | and &, lists with +.
+        return union(
+            *(tuple(t for t in side if isinstance(t, Query | Many)) for side in (left, right))
+        )
+
+    def _walrus(self, node: Node) -> Types:
+        types = self.visit(node.child_by_field_name("value"))
+        name = node.child_by_field_name("name")
+        if name is not None:
+            self._bind(text(name), types or self.scanner.hint(text(name)))
+        return types
+
+    def _collection(self, node: Node) -> Types:
+        return many(union(*(self.visit(child) for child in children(node))))
+
+    def _tuple(self, node: Node) -> Types:
+        parts = tuple(self.visit(child) for child in children(node))
+        return (Pair(parts),) if any(parts) else UNKNOWN
+
+    def _dictionary(self, node: Node) -> Types:
+        found = []
+        for child in children(node):
+            if child.type == "pair":
+                self.visit(child.child_by_field_name("key"))
+                found.append(self.visit(child.child_by_field_name("value")))
+            else:
+                self.visit(child)
+        return many(union(*found))
+
+    def _comprehension(self, node: Node) -> Types:
+        saved = self.scopes, self.branch
+        self.scopes, self.branch = [*self.scopes, {}], 0
+        body = node.child_by_field_name("body")
+        for clause in children(node):
+            if clause.type == "for_in_clause":
+                iterable = self.visit(clause.child_by_field_name("right"))
+                left = clause.child_by_field_name("left")
+                if left is not None:
+                    self._assign(left, items(iterable))
+            elif clause.type == "if_clause":
+                self.block(clause)
+        if body is not None and body.type == "pair":
+            self.visit(body.child_by_field_name("key"))
+            result = self.visit(body.child_by_field_name("value"))
+        else:
+            result = self.visit(body)
+        self.scopes, self.branch = saved
+        return many(result)
+
+    def _lambda(self, node: Node) -> Types:
+        self.scopes.append({})
+        parameters = node.child_by_field_name("parameters")
+        for child in children(parameters) if parameters is not None else []:
+            if child.type == "identifier":
+                self.scopes[-1][text(child)] = self.scanner.hint(text(child))
+        self.visit(node.child_by_field_name("body"))
+        self.scopes.pop()
+        return UNKNOWN
+
+    def _pass_through(self, node: Node) -> Types:
+        parts = [self.visit(child) for child in children(node)]
+        return parts[0] if len(parts) == 1 else UNKNOWN
+
+    def _string(self, node: Node) -> Types:
+        if not self._sql_string(node):
+            for child in node.named_children:
+                if child.type == "interpolation":
+                    self.visit(child.child_by_field_name("expression"))
+        return UNKNOWN
+
+    # Calls
+
+    def _call(self, node: Node) -> Types:
+        function = node.child_by_field_name("function")
+        if function is None:
+            return UNKNOWN
+        args = arguments(node)
+        name_node = (
+            function.child_by_field_name("attribute") if function.type == "attribute" else function
+        )
+        name = text(name_node) if name_node is not None else ""
+
+        if name in _EXECUTE and self._execute(node, args, name):
+            return UNKNOWN
+        if function.type == "attribute":
+            owner_node = function.child_by_field_name("object")
+            if name == "format" and owner_node is not None and self._sql_string(owner_node, True):
+                self._visit_arguments(args)
+                return UNKNOWN
+            if name == "get_model":
+                return self._get_model(node, args)
+        is_sql = name in ("SQL", "RawSQL") and args.positional
+        if is_sql and self._sql_string(args.positional[0], braces=True):
+            return UNKNOWN
+
+        if name in ("Q", "When") and self._is_django(function, name):
+            return self._condition(args)
+        if name in _EXPRESSIONS and self.context:
+            return self._expression(node, name, args)
+
+        if function.type == "attribute":
+            owner_node = function.child_by_field_name("object")
+            owners = self.visit(owner_node) if owner_node is not None else UNKNOWN
+            queries = [t for t in owners if isinstance(t, Query)]
+            if queries and name_node is not None:
+                return union(*(self._query_call(q, name, name_node, args) for q in queries))
+            types = union(
+                *(self._member_of(o, name, name_node or node, Access.READ) for o in owners)
+            )
+            for found in types:
+                if isinstance(found, ModelClass) and name_node is not None:
+                    self._model_reference(name_node, found, "model class")
+            containers = [t for t in owners if isinstance(t, Many)]
+            if containers and name in ("values", "get", "pop", "copy", "items", "popleft"):
+                self._visit_arguments(args)
+                inside = union(*(t.item for t in containers))
+                if name == "items":
+                    return many((Pair((UNKNOWN, inside)),))
+                return inside if name in ("get", "pop", "popleft") else many(inside)
+            instances = [t for t in owners if isinstance(t, Instance)]
+            if instances and name in ("save", "asave", "refresh_from_db", "arefresh_from_db"):
+                self._named_fields(instances, args, Access.WRITE if "save" in name else Access.READ)
+            if not owners and owner_node is not None and name_node is not None:
+                types = self._unknown_attribute(owner_node, name, name_node, Access.READ)
+                guess = [t for t in self.scanner.hint(text(owner_node)) if isinstance(t, Many)]
+                if guess and name in _LOOKUP_METHODS | _NAME_METHODS:
+                    # A plural variable that is filtered must be a queryset.
+                    return union(
+                        *(
+                            self._query_call(Query(t.model, Certainty.GUESS), name, name_node, args)
+                            for m in guess
+                            for t in m.item
+                            if isinstance(t, Instance)
+                        )
+                    )
+        else:
+            types = self.visit(function)
+        return self._apply(node, types, name, args)
+
+    def _apply(self, node: Node, types: Types, name: str, args: Arguments) -> Types:
+        """The result of calling something, with its arguments recorded."""
+        classes = [t for t in types if isinstance(t, ModelClass)]
+        if classes:
+            with self._about(classes):
+                for key in args.keyword:
+                    self._keyword_field(node, key, Access.WRITE, "constructor argument")
+            self._visit_arguments(args)
+            return tuple(Instance(t.model, Certainty.EXACT) for t in classes)
+        if name == "get_user_model" and self.index.user_model is not None:
+            return (ModelClass(self.index.user_model, Certainty.INFERRED),)
+        if name in ("get_object_or_404", "get_list_or_404", "aget_object_or_404"):
+            return self._shortcut(node, name, args)
+        if name in ("getattr", "setattr", "hasattr", "delattr") and len(args.positional) > 1:
+            return self._dynamic_attribute(name, args)
+        if name == "super" and self.classes:
+            return self.classes[-1].instance
+
+        given = [self.visit(argument) for argument in args.positional]
+        for value in args.keyword.values():
+            self.visit(value)
+        if name in _COPIES and given:
+            return many(items(given[0])) or given[0]
+        if name in ("next", "min", "max") and given:
+            return items(given[0])
+        if name == "enumerate" and given:
+            return many((Pair((UNKNOWN, items(given[0]))),))
+        if name == "zip":
+            return many((Pair(tuple(items(g) for g in given)),))
+        if name == "cast" and args.positional:
+            return self.annotation(args.positional[0])
+        if name == "values" and not given and types == UNKNOWN:
+            return UNKNOWN
+
+        result: list[Types] = []
+        for called in types:
+            if isinstance(called, Bound):
+                result.append(self.scanner.returns(called.symbol, called.owner, self.depth))
+            elif isinstance(called, Named) and called.symbol.is_function:
+                result.append(self.scanner.returns(called.symbol, None, self.depth))
+            elif isinstance(called, Named) and called.symbol.is_class:
+                used_by = self.index.query_classes.get(called.symbol.key, set())
+                if used_by:
+                    result.append(tuple(Query(key) for key in sorted(used_by)[:4]))
+                else:
+                    result.append((Object(called.symbol),))
+        return union(*result)
+
+    def _visit_arguments(self, args: Arguments) -> None:
+        for value in (*args.positional, *args.keyword.values()):
+            self.visit(value)
+
+    @contextmanager
+    def _about(self, classes: Iterable[ModelClass | Instance | Query]) -> Iterator[None]:
+        """Bare field names inside refer to these models."""
+        self.context.append(
+            [
+                (c.model, c.certainty, c.extra if isinstance(c, Query) else frozenset())
+                for c in classes
+            ]
+        )
+        try:
+            yield
+        finally:
+            self.context.pop()
+
+    def _query_call(self, query: Query, name: str, node: Node, args: Arguments) -> Types:
+        method = self._query_method(query, name)
+        if method is not None:
+            self._visit_arguments(args)
+            result = self.scanner.returns(method, query, self.depth)
+            # Most custom queryset methods end in a filter.
+            return result or (Query(query.model, min(query.certainty, Certainty.INFERRED)),)
+
+        extra = query.extra
+        if name in ("annotate", "alias", "aggregate"):
+            extra = extra | set(args.keyword)
+            extra |= {_annotation_name(a) for a in args.positional}
+        with self._about([replace(query, extra=extra)]):
+            if name in _LOOKUP_METHODS:
+                self._keyword_lookups(node, args, Access.READ, skip={"defaults", "create_defaults"})
+            elif name in _WRITE_METHODS:
+                self._keyword_lookups(node, args, Access.WRITE)
+            if name in _NAME_METHODS:
+                for argument in args.positional:
+                    self._field_names(argument, f"{name}() argument", missing=True)
+            for key in _NAME_KEYWORDS & set(args.keyword):
+                written = key != "field_name"
+                self._field_names(
+                    args.keyword[key], f"{key} argument", Access.WRITE if written else Access.READ
+                )
+            if name in ("bulk_update", "abulk_update") and len(args.positional) > 1:
+                self._field_names(args.positional[1], "bulk_update() field", Access.WRITE)
+            if args.has_splat and name in _LOOKUP_METHODS | _WRITE_METHODS:
+                self._cannot(node, f"{name}() takes field names from a variable", name)
+            self._visit_arguments(args)
+
+        if name in ("values", "values_list"):
+            row = Row(query.model, query.certainty) if name == "values" else None
+            return (Many((row,)),) if row is not None else UNKNOWN
+        if name in _RETURNS_QUERY:
+            return (replace(query, extra=extra),)
+        if name in _RETURNS_INSTANCE:
+            return (Instance(query.model, query.certainty),)
+        if name in _RETURNS_PAIR:
+            return (Pair(((Instance(query.model, query.certainty),), UNKNOWN)),)
+        if name in ("bulk_create", "abulk_create", "iterator", "in_bulk", "raw", "aiterator"):
+            return (Many((Instance(query.model, query.certainty),)),)
+        if name in _RETURNS_NOTHING_USEFUL:
+            return UNKNOWN
+        return (replace(query, certainty=Certainty.GUESS, extra=extra),)
+
+    def _keyword_lookups(
+        self,
+        node: Node,
+        args: Arguments,
+        access: Access,
+        skip: frozenset[str] | set[str] = frozenset(),
+    ) -> None:
+        for key, value in args.keyword.items():
+            if key not in skip:
+                label = value.parent.child_by_field_name("name") if value.parent else None
+                self._lookup_path(label or node, key, access, "keyword argument", missing=True)
+
+    def _keyword_field(self, node: Node, key: str, access: Access, resolution: str) -> None:
+        value = arguments(node).keyword[key]
+        label = value.parent.child_by_field_name("name") if value.parent else None
+        self._lookup_path(label or node, key, access, resolution)
+
+    def _named_fields(self, owners: list[Instance], args: Arguments, access: Access) -> None:
+        with self._about(owners):
+            for key in ("update_fields", "fields"):
+                if key in args.keyword:
+                    self._field_names(args.keyword[key], f"{key} argument", access)
+
+    def _condition(self, args: Arguments) -> Types:
+        """Q(...) and When(...), whose keywords are lookups on the surrounding query."""
+        for key, value in args.keyword.items():
+            if key in ("then", "_connector", "_negated"):
+                continue
+            label = value.parent.child_by_field_name("name") if value.parent else None
+            if label is None:
+                continue
+            if self.context:
+                self._lookup_path(label, key, Access.READ, "Q() condition", missing=True)
+            else:
+                self._loose_lookup(label, key)
+        if args.has_splat:
+            self._cannot(
+                args.positional[0] if args.positional else self._here(args),
+                "Q() takes field names from a variable",
+                "Q",
+            )
+        self._visit_arguments(args)
+        return UNKNOWN
+
+    def _here(self, args: Arguments) -> Node:
+        return next(iter(args.keyword.values()), self.module.root)
+
+    def _loose_lookup(self, node: Node, path: str) -> None:
+        """A Q object built away from its query: try the models this file mentions."""
+        source = self.project.files[self.module.path]
+        fits = [
+            model
+            for model in self.index.models.values()
+            if not model.abstract
+            and self._resolves(model.key, path)
+            and model.name.encode() in source
+        ]
+        if not fits:
+            self._cannot(node, f"no model in this file has the lookup {path}", "Q")
+            return
+        certainty = Certainty.GUESS
+        for model in fits:
+            self.context.append([(model.key, certainty, frozenset())])
+            self._lookup_path(node, path, Access.READ, "Q() condition built outside a query")
+            self.context.pop()
+
+    def _resolves(self, key: ModelKey, path: str) -> bool:
+        first = path.split("__")[0]
+        return (
+            self.index.field(key, first) is not None
+            or self.index.reverse(key, first, lookup=True) is not None
+        )
+
+    def _expression(self, node: Node, name: str, args: Arguments) -> Types:
+        context = self.context
+        if name == "OuterRef":
+            # Refers to the query outside the current one.
+            if len(self.context) < 2:
+                for argument in args.positional:
+                    value = self.module.constants.string(argument)
+                    if value is not None and value.value != "pk":
+                        self._loose_lookup(argument, value.value)
+                return UNKNOWN
+            self.context = self.context[:-1]
+        given = args.positional[:1] if name in _FIRST_ONLY else args.positional
+        for argument in given:
+            self._field_names(argument, f"{name}() argument", missing=name == "F")
+        for key in ("fields", "expression", "opclasses", "ordering", "order_by", "include"):
+            if key in args.keyword and key != "opclasses":
+                self._field_names(args.keyword[key], f"{name}() argument")
+        self._visit_arguments(args)
+        self.context = context
+        return UNKNOWN
+
+    def _shortcut(self, node: Node, name: str, args: Arguments) -> Types:
+        first = args.positional[0] if args.positional else None
+        found = [t for t in self.visit(first) if isinstance(t, ModelClass | Query)]
+        with self._about(found):
+            if found:
+                self._keyword_lookups(node, args, Access.READ)
+            for value in (*args.positional[1:], *args.keyword.values()):
+                self.visit(value)
+        result: Types = tuple(Instance(t.model, t.certainty) for t in found)
+        return many(result) if "list" in name else result
+
+    def _dynamic_attribute(self, name: str, args: Arguments) -> Types:
+        owners = self.visit(args.positional[0])
+        for argument in args.positional[1:]:
+            self.visit(argument)
+        value = self.module.constants.string(args.positional[1])
+        instances = [t for t in owners if isinstance(t, Instance)]
+        if value is None:
+            if instances:
+                self._cannot(args.positional[1], f"{name}() uses a computed attribute name", name)
+            return UNKNOWN
+        access = Access.WRITE if name in ("setattr", "delattr") else Access.READ
+        return union(
+            *(self._instance_member(t, value.value, args.positional[1], access) for t in instances)
+        )
+
+    def _get_model(self, node: Node, args: Arguments) -> Types:
+        values = [self.module.constants.string(n) for n in args.positional]
+        self._visit_arguments(args)
+        label = ".".join(v.value for v in values if v is not None)
+        model = self.index.named(label) if label and all(values) else None
+        if model is None:
+            return UNKNOWN
+        found = ModelClass(model.key)
+        self._model_reference(args.positional[-1], found, "model looked up by name")
+        return (found,)
+
+    # Field names
+
+    def _field_names(
+        self,
+        node: Node,
+        resolution: str,
+        access: Access = Access.READ,
+        *,
+        missing: bool = False,
+    ) -> None:
+        """Strings that name fields, alone or inside lists, tuples and dictionaries."""
+        node = self.module.constants.resolve(node)
+        if node.type in ("string", "concatenated_string"):
+            value = self.module.constants.string(node)
+            if value is not None:
+                self._lookup_path(node, value.value, access, resolution, missing=missing)
+        elif node.type in ("list", "tuple", "set", "parenthesized_expression", "list_splat"):
+            for child in children(node):
+                self._field_names(child, resolution, access, missing=missing)
+        elif node.type == "dictionary":
+            for pair in children(node):
+                key = pair.child_by_field_name("key")
+                if key is not None:
+                    self._field_names(key, resolution, access)
+                value_node = pair.child_by_field_name("value")
+                if value_node is not None and value_node.type in ("list", "tuple", "dictionary"):
+                    self._field_names(value_node, resolution, access)
+        elif node.type == "binary_operator":
+            for side in ("left", "right"):
+                operand = node.child_by_field_name(side)
+                if operand is not None:
+                    self._field_names(operand, resolution, access)
+
+    def _lookup_path(
+        self, node: Node, path: str, access: Access, resolution: str, *, missing: bool = False
+    ) -> None:
+        """A name such as ``order__customer__email``, recorded at every step."""
+        if not self.context:
+            return
+        parts = path.lstrip("-+^=@$").replace(".", "__").split("__")
+        if not parts[0] or (parts[0] in ("?", "pk", "*") and len(parts) == 1):
+            return
+        matched = False
+        candidates = self.context[-1]
+        for start, certainty, extra in candidates:
+            if parts[0] in extra:
+                matched = True
+                continue
+            if len(candidates) > 1:
+                certainty = Certainty.GUESS
+            current: ModelKey | None = start
+            for position, part in enumerate(parts):
+                if current is None:
+                    break
+                found = self.index.field(current, part)
+                if found is not None:
+                    matched = True
+                    model, item = found
+                    last = position == len(parts) - 1
+                    self._refer(
+                        node, model, item, access if last else Access.READ, certainty, resolution
+                    )
+                    current = item.target_model if part == item.name else None
+                    continue
+                reverse = self.index.reverse(current, part, lookup=True)
+                if reverse is None and access is Access.READ:
+                    reverse = self.index.reverse(current, part, lookup=False)
+                if reverse is None:
+                    if part == "pk" or (position == 0 and self.index.models[current].open_ended):
+                        matched = True
+                    break
+                matched = True
+                current, item = reverse
+                self._refer(
+                    node, self.index.models[current], item, Access.READ, certainty,
+                    f"{resolution}, across a reverse relation",
+                )  # fmt: skip
+        if not matched and missing and candidates and parts[0] != "id":
+            names = ", ".join(self.index.models[key].name for key, _, _ in candidates)
+            self._cannot(node, f"{names} has no field {parts[0]}", "lookup")
+
+    # SQL
+
+    def _execute(self, node: Node, args: Arguments, name: str) -> bool:
+        """A call that runs SQL. False if this is some other method of the same name."""
+        if not args.positional and "sql" not in args.keyword and "query" not in args.keyword:
+            return False
+        position = 1 if name in ("execute_values", "execute_batch") else 0
+        sql = args.get(position, "sql") or args.keyword.get("query")
+        if sql is None:
+            return False
+        function = node.child_by_field_name("function")
+        owner = function.child_by_field_name("object") if function is not None else None
+        runs_sql = (name != "execute" and name != "aexecute") or (
+            owner is not None
+            and re.search(r"cursor|conn|\bcur\b|schema_editor|session", text(owner))
+        )
+        resolved = self._follow(sql)
+        if self._sql_string(resolved, braces=resolved.type == "call", required=bool(runs_sql)):
+            if owner is not None:
+                self.visit(owner)
+            for value in (*args.positional, *args.keyword.values()):
+                if value != sql:
+                    self.visit(value)
+            return name != "raw"
+        built = resolved.type == "call" and re.match(r"(?:\w+\.)?SQL\(", text(resolved))
+        if runs_sql and not built:
+            self._cannot(sql, "SQL text is computed", name)
+        return False
+
+    def _follow(self, node: Node) -> Node:
+        """The value of a variable assigned once in the enclosing function."""
+        if node.type != "identifier":
+            return node
+        name = text(node)
+        function = node.parent
+        while function is not None and function.type != "function_definition":
+            function = function.parent
+        if function is not None:
+            values = []
+            for candidate in walk(function):
+                if candidate.type in ("assignment", "augmented_assignment"):
+                    left = candidate.child_by_field_name("left")
+                    right = candidate.child_by_field_name("right")
+                    if left is not None and right is not None and text(left) == name:
+                        values.append(right)
+            if len(values) == 1:
+                return values[0]
+            if values:
+                return node
+        return self.module.constants.resolve(node)
+
+    def _sql_string(self, node: Node, braces: bool = False, required: bool = False) -> bool:
+        """Scan a string if it holds SQL. ``required`` means it must, so failures are reported."""
+        if node.type == "call":
+            inner = arguments(node).positional
+            function = node.child_by_field_name("function")
+            if function is not None and function.type == "attribute":
+                owner = function.child_by_field_name("object")
+                if text(function).endswith(".format") and owner is not None:
+                    return self._sql_string(owner, True, required)
+            return (
+                bool(inner)
+                and "SQL" in text(node)[:12]
+                and self._sql_string(inner[0], True, required)
+            )
+        if node.type not in ("string", "concatenated_string", "binary_operator"):
+            return False
+        found = template(self.module.constants, node, braces=braces)
+        if found is None or not _SQL_TEXT.match(found.value):
+            return False
+        if self.silent:
+            return True
+        scan = scan_sql(
+            found.value,
+            self.module.path,
+            self.scanner.database,
+            line_of=found.line_of,
+            symbol=".".join(self.symbols) or None,
+        )
+        known = any(r.table in self.scanner.database.tables for r in scan.references)
+        if not required and not known and not re.match(r"\s*[A-Z]{4}", found.value):
+            # Prose can start like SQL. Only a string that is executed has to parse.
+            return False
+        for reference in scan.references:
+            if PLACEHOLDER in (reference.table, reference.column):
+                continue
+            model = self.index.by_table.get(reference.table)
+            item = None
+            if model is not None:
+                item = next(
+                    (f for f in model.fields.values() if f.column and f.column == reference.column),
+                    None,
+                )
+            self._record(
+                replace(
+                    reference,
+                    confidence=Confidence.LOW if found.dynamic else reference.confidence,
+                    model=f"{model.key[0]}.{model.name}" if model is not None else None,
+                    field=item.name if item is not None else None,
+                )
+            )
+        for problem in scan.unresolved:
+            if PLACEHOLDER not in problem.reason:
+                self._unresolved[problem.location, problem.reason] = problem
+        if found.dynamic:
+            self._cannot(node, "part of the SQL text is computed", "sql")
+        return True
+
+    # Annotations
+
+    def _visit_annotation(self, node: Node | None) -> None:
+        """Record the models an annotation names."""
+        if node is None or self.silent:
+            return
+        for part in walk(node):
+            if part.type == "string":
+                value = self.module.constants.string(part)
+                names = re.findall(r"[\w.]+", value.value) if value is not None else []
+            elif part.type in ("identifier", "attribute") and (
+                part.parent is None or part.parent.type != "attribute"
+            ):
+                names = [text(part)]
+            else:
+                continue
+            for name in names:
+                for found in self._annotation_name(name):
+                    if isinstance(found, ModelClass):
+                        self._model_reference(part, found, "type annotation")
+
+    def _annotation_name(self, name: str) -> Types:
+        first, _, rest = name.partition(".")
+        local = self._lookup(first)
+        if local is None:
+            return self._named(self.project.resolve(self.module, name))
+        for part in rest.split(".") if rest else []:
+            local = union(
+                *(
+                    self._named(self.project.attribute(t.symbol, part))
+                    for t in local
+                    if isinstance(t, Named)
+                )
+            )
+        return local
+
+    def annotation(self, node: Node | None) -> Types:
+        """The type of a value annotated with ``node``."""
+        if node is None:
+            return UNKNOWN
+        if node.type == "type" and len(children(node)) == 1:
+            return self.annotation(children(node)[0])
+        if node.type == "string":
+            value = self.module.constants.string(node)
+            if value is None:
+                return UNKNOWN
+            inner = children(parse_python(value.value.encode()))
+            statement = children(inner[0]) if inner else []
+            return self.annotation(statement[0]) if statement else UNKNOWN
+        if node.type == "binary_operator":
+            return union(
+                self.annotation(node.child_by_field_name("left")),
+                self.annotation(node.child_by_field_name("right")),
+            )
+        if node.type in ("subscript", "generic_type"):
+            if node.type == "subscript":
+                head = node.child_by_field_name("value")
+                inside = node.children_by_field_name("subscript")
+            else:
+                head = children(node)[0]
+                parameters = children(node)[1] if len(children(node)) > 1 else None
+                inside = children(parameters) if parameters is not None else []
+            name = text(head).rpartition(".")[2] if head is not None else ""
+            given = [self.annotation(part) for part in inside]
+            if not given:
+                return UNKNOWN
+            if name in _QUERY_ANNOTATIONS or name.endswith("QuerySet"):
+                return tuple(Query(t.model) for t in given[0] if isinstance(t, Instance))
+            if name in _LIST_ANNOTATIONS:
+                return many(given[0])
+            if name in ("dict", "Dict", "Mapping", "defaultdict", "DefaultDict", "OrderedDict"):
+                return many(given[-1])
+            if name in ("tuple", "Tuple"):
+                if len(inside) == 2 and text(inside[1]) == "...":
+                    return many(given[0])
+                return (Pair(tuple(given)),) if any(given) else UNKNOWN
+            if name in ("type", "Type"):
+                return tuple(
+                    ModelClass(t.model, Certainty.INFERRED)
+                    for t in given[0]
+                    if isinstance(t, Instance)
+                )
+            if name in _WRAPPERS:
+                return given[-1] if name == "Coroutine" else union(*given)
+            return UNKNOWN
+        if node.type in ("identifier", "attribute"):
+            if text(node) in _BUILTINS:
+                return (Object(Symbol(text(node))),)
+            result: list[Type] = []
+            for found in self._annotation_name(text(node)):
+                if isinstance(found, ModelClass):
+                    result.append(Instance(found.model))
+                elif isinstance(found, Named) and found.symbol.node is None:
+                    # Known to be something else, which rules out guessing from the name.
+                    if found.symbol.name.rpartition(".")[2] not in ("Any", "object", "TypeVar"):
+                        result.append(Object(found.symbol))
+                elif isinstance(found, Named) and found.symbol.is_class:
+                    used_by = self.index.query_classes.get(found.symbol.key)
+                    if used_by:
+                        result += [Query(key) for key in sorted(used_by)[:4]]
+                    else:
+                        result.append(Object(found.symbol))
+                elif isinstance(found, Instance | Query | Many):
+                    # An alias such as Users = list[User].
+                    result.append(found)
+            return tuple(
+                r for r in result if not (isinstance(r, Object) and r.symbol.name == "None")
+            )
+        return UNKNOWN
+
+    def _is_django(self, function: Node, name: str) -> bool:
+        symbol = self.project.resolve(self.module, text(function))
+        local = self._lookup(name)
+        if local is not None:
+            return any(isinstance(t, Named) and "django" in t.symbol.name for t in local)
+        return symbol is None or symbol.node is None
+
+
+def _identity(owner: Type | None) -> object:
+    return None if owner is None else (type(owner).__name__, getattr(owner, "model", owner))
+
+
+def _how(owner: Instance, what: str) -> str:
+    source = {
+        Certainty.GUESS: "of a variable named after the model",
+        Certainty.INFERRED: "of a value inferred to be the model",
+        Certainty.EXACT: "of the model",
+    }
+    return f"{what} {source[owner.certainty]}"
+
+
+def _is_property(node: Node) -> bool:
+    parent = node.parent
+    if parent is None or parent.type != "decorated_definition":
+        return False
+    return any(
+        "property" in text(child) for child in parent.named_children if child.type == "decorator"
+    )
+
+
+def _annotation_name(node: Node) -> str:
+    """The name Django gives an unnamed aggregate: Count("lines") becomes lines__count."""
+    match = re.fullmatch(r"(?:\w+\.)?(\w+)\(\s*['\"](\w+)['\"].*\)", text(node), re.DOTALL)
+    return f"{match[2]}__{match[1].lower()}".split("__")[0] if match is not None else ""
+
+
+def _words(node: Node) -> list[str]:
+    return re.findall(r"\w+", text(node))
+
+
+def _singular(name: str) -> list[str]:
+    options = []
+    if name.endswith("ies"):
+        options.append(f"{name[:-3]}y")
+    if name.endswith("es"):
+        options.append(name[:-2])
+    if name.endswith("s"):
+        options.append(name[:-1])
+    return options
+
+
+def snake_case(name: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name).lower()
+
+
+_VISITORS = {
+    "import_statement": _Visitor._import,
+    "import_from_statement": _Visitor._import,
+    "function_definition": _Visitor._function,
+    "class_definition": _Visitor._class,
+    "assignment": _Visitor._assignment,
+    "augmented_assignment": _Visitor._augmented,
+    "for_statement": _Visitor._for,
+    "if_statement": _Visitor._if,
+    "with_statement": _Visitor._with,
+    "return_statement": _Visitor._return,
+    "yield": _Visitor._yield,
+    "identifier": _Visitor._identifier,
+    "attribute": _Visitor._attribute,
+    "subscript": _Visitor._subscript,
+    "conditional_expression": _Visitor._conditional,
+    "boolean_operator": _Visitor._boolean,
+    "binary_operator": _Visitor._binary,
+    "named_expression": _Visitor._walrus,
+    "list": _Visitor._collection,
+    "set": _Visitor._collection,
+    "tuple": _Visitor._tuple,
+    "dictionary": _Visitor._dictionary,
+    "list_comprehension": _Visitor._comprehension,
+    "set_comprehension": _Visitor._comprehension,
+    "dictionary_comprehension": _Visitor._comprehension,
+    "generator_expression": _Visitor._comprehension,
+    "lambda": _Visitor._lambda,
+    "parenthesized_expression": _Visitor._pass_through,
+    "await": _Visitor._pass_through,
+    "string": _Visitor._string,
+    "concatenated_string": _Visitor._string,
+    "call": _Visitor._call,
+}

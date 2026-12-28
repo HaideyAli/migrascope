@@ -81,6 +81,8 @@ class Confidence(StrEnum):
     LOW = "low"
 
 
+# Stands for a table that could not be determined, in a LOW confidence reference.
+ANY_TABLE = "?"
 # Stands for every column of a table, as in SELECT * or INSERT without a column list.
 ALL_COLUMNS = "*"
 
@@ -98,7 +100,12 @@ class Reference:
     confidence: Confidence
     # How the table and column were worked out, for the person reading the report.
     resolution: str
+    # Enclosing function or class.
     symbol: str | None = None
+    # Django names, when the table belongs to a known model. A many-to-many or composite field
+    # has a field name and no column.
+    model: str | None = None
+    field: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
