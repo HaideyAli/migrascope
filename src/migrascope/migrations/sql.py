@@ -25,11 +25,8 @@ logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
 type _LineMapper = Callable[[int], Location]
 
-_AUTO_TYPES = {
-    exp.DataType.Type.SERIAL,
-    exp.DataType.Type.SMALLSERIAL,
-    exp.DataType.Type.BIGSERIAL,
-}
+# PostgreSQL accepts the numbered spellings too, which SQLGlot treats as custom types.
+_AUTO_TYPES = {"SERIAL", "SMALLSERIAL", "BIGSERIAL", "SERIAL2", "SERIAL4", "SERIAL8"}
 _DATABASE_FILLED = (
     exp.GeneratedAsIdentityColumnConstraint,
     exp.ComputedColumnConstraint,
@@ -118,6 +115,12 @@ def _name(node: exp.Expr | None) -> str | None:
     return text if identifier.args.get("quoted") else text.lower()
 
 
+def _is_null(node: exp.Expr) -> bool:
+    while isinstance(node, exp.Cast | exp.Paren):
+        node = node.this
+    return isinstance(node, exp.Null)
+
+
 class _Statement:
     def __init__(
         self,
@@ -179,6 +182,10 @@ class _Statement:
         elif isinstance(action, exp.ColumnDef):
             self._add_column(table, action)
         elif isinstance(action, exp.AddConstraint):
+            # A primary key makes its columns NOT NULL.
+            for key in action.find_all(exp.PrimaryKey):
+                for column in key.expressions:
+                    self._change(Operation.SET_NOT_NULL, column, table, column=_name(column))
             self._ignored("ADD CONSTRAINT")
         else:
             self._unresolved(action.key.upper(), "unsupported ALTER TABLE action")
@@ -205,14 +212,15 @@ class _Statement:
     def _add_column(self, table: exp.Expr, column: exp.ColumnDef) -> None:
         kinds = [c.args.get("kind") for c in column.args.get("constraints") or []]
         dtype = column.args.get("kind")
+        type_name = dtype.sql(dialect="postgres").upper() if dtype is not None else None
         required = any(
             isinstance(k, exp.PrimaryKeyColumnConstraint)
             or (isinstance(k, exp.NotNullColumnConstraint) and not k.args.get("allow_null"))
             for k in kinds
         )
-        filled = (isinstance(dtype, exp.DataType) and dtype.this in _AUTO_TYPES) or any(
+        filled = type_name in _AUTO_TYPES or any(
             isinstance(k, _DATABASE_FILLED)
-            or (isinstance(k, exp.DefaultColumnConstraint) and not isinstance(k.this, exp.Null))
+            or (isinstance(k, exp.DefaultColumnConstraint) and not _is_null(k.this))
             for k in kinds
         )
         self._change(

@@ -20,12 +20,12 @@ from migrascope.migrations.python_source import (
     Arguments,
     Constants,
     arguments,
-    boolean,
     callee,
     children,
     line,
     parse_python,
     text,
+    walk,
 )
 from migrascope.migrations.sql import parse_sql
 
@@ -58,10 +58,55 @@ _IGNORED = {
 }
 # South was the migration tool before Django 1.7. Its files use the same directory and class name.
 SOUTH = "South"
-_SOUTH_BASES = ("SchemaMigration", "DataMigration")
+_SOUTH_BASES = {"SchemaMigration", "DataMigration"}
 _AUTO_FIELDS = {"AutoField", "BigAutoField", "SmallAutoField"}
 _RELATIONS = {"ForeignKey", "OneToOneField", "ParentalKey"}
+_PLAIN_FIELDS = {
+    "ArrayField",
+    "BigIntegerField",
+    "BinaryField",
+    "BooleanField",
+    "CharField",
+    "DateField",
+    "DateTimeField",
+    "DecimalField",
+    "DurationField",
+    "EmailField",
+    "FileField",
+    "FilePathField",
+    "FloatField",
+    "GeneratedField",
+    "GenericIPAddressField",
+    "ImageField",
+    "IntegerField",
+    "JSONField",
+    "NullBooleanField",
+    "PositiveBigIntegerField",
+    "PositiveIntegerField",
+    "PositiveSmallIntegerField",
+    "SearchVectorField",
+    "SlugField",
+    "SmallIntegerField",
+    "TextField",
+    "TimeField",
+    "URLField",
+    "UUIDField",
+}
 _MANY_TO_MANY = {"ManyToManyField", "ParentalManyToManyField", "TaggableManager"}
+
+# Reasons that may hide any operation, including a destructive one.
+OPAQUE_REASONS = frozenset(
+    {
+        "syntax error; the rest of the file was still read",
+        "Migration class has no operations list",
+        "operations are changed by code",
+        "operations list is computed",
+        "operation is not a direct call",
+        "operation class is computed",
+        "custom operation class",
+        "unknown operation class",
+    }
+)
 _SIZE_ARGUMENTS = ("max_length", "max_digits", "decimal_places")
 
 
@@ -88,7 +133,8 @@ def parse_django(source: bytes, path: str, *, app_label: str | None = None) -> P
         return result
 
     bases = migration.child_by_field_name("superclasses")
-    if bases is not None and any(name in text(bases) for name in _SOUTH_BASES):
+    base_names = {text(b).split(".")[-1] for b in children(bases)} if bases is not None else set()
+    if base_names & _SOUTH_BASES and "Migration" not in base_names:
         result.unresolved.append(
             Unresolved(
                 location=Location(path, line(migration)),
@@ -104,6 +150,7 @@ def parse_django(source: bytes, path: str, *, app_label: str | None = None) -> P
     local_classes = {text(n) for c in _classes(root) if (n := c.child_by_field_name("name"))}
     reader = _Reader(result, label, Constants(root, body), local_classes)
     reader.read_class(body, line(migration))
+    reader.flag_outside_changes(root)
     return result
 
 
@@ -133,11 +180,19 @@ def _migration_class(root: Node) -> Node | None:
     return None
 
 
+def _mentions_operations(node: Node) -> bool:
+    return any(n.type == "identifier" and text(n) == "operations" for n in walk(node))
+
+
 @dataclass(slots=True)
 class _Field:
     column: str | None
     type: str | None = None
     many_to_many: bool = False
+    # Set through db_column, so it survives a field rename.
+    explicit: bool = False
+    # The column name rests on a convention this field class may not follow.
+    assumed: bool = False
 
 
 @dataclass(slots=True)
@@ -145,6 +200,10 @@ class _Model:
     """What this file has established about a model so far."""
 
     table: str | None = None
+    # Set through db_table, so it survives a model rename.
+    explicit: bool = False
+    # Proxy or unmanaged: Django never touches a table for it.
+    unmanaged: bool = False
     fields: dict[str, _Field] = field(default_factory=dict)
 
 
@@ -157,6 +216,7 @@ class _Reader:
         self.constants = constants
         self.local_classes = local_classes
         self.models: dict[str, _Model] = {}
+        self.active: set[int] = set()
 
     # Finding operations
 
@@ -164,7 +224,10 @@ class _Reader:
         found = False
         for statement in children(body):
             if statement.type != "expression_statement":
-                if self._mentions_operations(statement):
+                definition = statement.child_by_field_name("definition") or statement
+                nested = definition.type in ("function_definition", "class_definition")
+                if not nested and _mentions_operations(statement):
+                    found = True
                     self._unresolved(statement, "operations are changed by code")
                 continue
             for expression in children(statement):
@@ -172,11 +235,14 @@ class _Reader:
                 right = expression.child_by_field_name("right")
                 name = text(left) if left is not None else None
                 if name == "replaces" and right is not None:
-                    self.result.squashed = not (right.type == "list" and not children(right))
+                    empty = right.type in ("list", "tuple") and not children(right)
+                    self.result.squashed = not empty
                 elif name == "operations" and right is not None:
                     found = True
                     self.read_operations(right, Scope.BOTH)
-                elif name is None and text(expression).startswith("operations"):
+                elif (left is None or left.type != "identifier") and _mentions_operations(
+                    expression
+                ):
                     self._unresolved(expression, "operations are changed by code")
         if not found:
             self.result.unresolved.append(
@@ -186,15 +252,30 @@ class _Reader:
                 )
             )
 
-    @staticmethod
-    def _mentions_operations(statement: Node) -> bool:
-        compound = ("if_statement", "for_statement", "try_statement", "with_statement")
-        return statement.type in compound and "operations" in text(statement)
+    def flag_outside_changes(self, root: Node) -> None:
+        """Report code that reaches the list through the class or an instance."""
+        for node in walk(root):
+            if node.type != "attribute":
+                continue
+            owner = node.child_by_field_name("object")
+            name = node.child_by_field_name("attribute")
+            if owner is None or name is None or text(name) != "operations":
+                continue
+            if text(owner) in ("Migration", "self", "cls"):
+                self._unresolved(node, "operations are changed by code")
 
     def read_operations(self, node: Node | None, scope: Scope) -> None:
         if node is None or node.type == "none":
             return
         node = self.constants.resolve(node)
+        if node.id in self.active:
+            self._unresolved(node, "operations list is computed")
+            return
+        self.active.add(node.id)
+        self._read_list(node, scope)
+        self.active.discard(node.id)
+
+    def _read_list(self, node: Node, scope: Scope) -> None:
         if node.type in ("list", "tuple"):
             for child in children(node):
                 self._read_operation(child, scope)
@@ -252,9 +333,15 @@ class _Reader:
         model.table = self._default_table(name)
         for pair in children(options) if options is not None else []:
             key = self.constants.string(pair.child_by_field_name("key"))
-            if key is not None and key.value == "db_table":
-                table = self.constants.string(pair.child_by_field_name("value"))
+            value = pair.child_by_field_name("value")
+            if key is None or value is None:
+                continue
+            if key.value == "db_table":
+                table = self.constants.string(value)
                 model.table = table.value if table else None
+                model.explicit = True
+            elif key.value in ("proxy", "managed"):
+                model.unmanaged |= self.constants.boolean(value) is (key.value == "proxy")
         if scope is not Scope.DATABASE:
             self.models[name.lower()] = model
         self._ignored(node, "CreateModel", name)
@@ -278,7 +365,7 @@ class _Reader:
         known = self.models.get(old.lower())
         table, assumed = self._table(old)
         new_table: str | None = self._default_table(new)
-        if known is not None and table != self._default_table(old):
+        if known is not None and known.explicit:
             # An explicit db_table survives a model rename.
             new_table = table
             if scope is Scope.BOTH:
@@ -324,7 +411,9 @@ class _Reader:
             assumed=assumed,
         )
         if scope is not Scope.DATABASE:
-            self.models.setdefault(name.lower(), _Model()).table = new_table
+            model = self.models.setdefault(name.lower(), _Model())
+            model.table = new_table
+            model.explicit = target.type != "none"
 
     def _rename_field(self, node: Node, args: Arguments, scope: Scope) -> None:
         model = self._string(args, 0, "model_name")
@@ -339,15 +428,17 @@ class _Reader:
             column: str | None = old
             new_column: str | None = new
             assumed += ("column", "new_column")
-        elif known.column == old:
-            column, new_column = old, new
-        elif known.type in _RELATIONS and known.column == f"{old}_id":
-            column, new_column = known.column, f"{new}_id"
-        else:
-            # An explicit db_column survives a field rename.
+        elif known.explicit:
             column = new_column = known.column
-            if scope is Scope.BOTH and not known.many_to_many:
+            if scope is Scope.BOTH:
                 scope = Scope.STATE
+        elif known.many_to_many:
+            column = new_column = None
+        else:
+            column = known.column
+            new_column = f"{new}_id" if known.column == f"{old}_id" else new
+        if known is not None and known.assumed:
+            assumed += ("column", "new_column")
         self._change(
             Operation.RENAME_COLUMN,
             node,
@@ -374,7 +465,7 @@ class _Reader:
             return
         table, assumed = self._table(model)
         known = self._known_field(model, name)
-        if known is None:
+        if known is None or known.assumed:
             assumed += ("column",)
         self._change(
             Operation.DROP_COLUMN,
@@ -411,6 +502,11 @@ class _Reader:
         new = self._field(name, definition)
         options = arguments(definition)
         table, assumed = self._table(model)
+        if new.assumed:
+            assumed += ("column",)
+        null = options.keyword.get("null")
+        nullable = self.constants.boolean(null) is True or new.type == "NullBooleanField"
+        unclear = options.has_splat or (null is not None and self.constants.boolean(null) is None)
 
         def emit(kind: Operation, *, unknown: tuple[str, ...] = ()) -> None:
             self._change(
@@ -424,7 +520,7 @@ class _Reader:
                 model=model,
                 field=name,
                 assumed=assumed,
-                unknown=unknown + (("nullability",) if options.has_splat else ()),
+                unknown=unknown + (("nullability",) if unclear else ()),
             )
 
         if scope is not Scope.DATABASE:
@@ -434,7 +530,6 @@ class _Reader:
             self._ignored(node, operation, model, name)
             return
 
-        nullable = boolean(options.keyword.get("null")) is True
         if operation == "AddField":
             # Django drops a Python-level default right after backfilling, so an INSERT that
             # omits the column still fails. Only db_default stays in the database.
@@ -446,9 +541,24 @@ class _Reader:
             optional = nullable or filled
             emit(Operation.ADD_OPTIONAL_COLUMN if optional else Operation.ADD_REQUIRED_COLUMN)
             return
+        if previous is not None and previous.column and previous.column != new.column:
+            self._change(
+                Operation.RENAME_COLUMN,
+                node,
+                scope,
+                table=table,
+                column=previous.column,
+                new_column=new.column,
+                model=model,
+                field=name,
+                assumed=assumed,
+            )
         # AlterField states only the new definition, so either change may be a no-op.
         if previous is None or previous.type != new.type:
-            emit(Operation.CHANGE_TYPE, unknown=("old_type",) if previous is None else ())
+            emit(
+                Operation.CHANGE_TYPE,
+                unknown=("old_type", "old_column") if previous is None else (),
+            )
         if not nullable:
             emit(Operation.SET_NOT_NULL, unknown=("old_nullability",))
 
@@ -460,7 +570,9 @@ class _Reader:
             sql = self.constants.resolve(sql)
             for part in children(sql) if sql.type in ("list", "tuple") else [sql]:
                 self._sql_statement(part, scope)
-        self.read_operations(args.get(2, "state_operations"), Scope.STATE)
+        # Django discards the state half when the whole operation is database-only.
+        if scope is not Scope.DATABASE:
+            self.read_operations(args.get(2, "state_operations"), Scope.STATE)
 
     def _sql_statement(self, node: Node, scope: Scope) -> None:
         if scope is Scope.STATE:
@@ -509,8 +621,7 @@ class _Reader:
     def _table(self, model: str) -> tuple[str | None, tuple[str, ...]]:
         known = self.models.get(model.lower())
         if known is not None and known.table is not None:
-            derived = known.table == self._default_table(model)
-            return known.table, ("table",) if derived else ()
+            return known.table, () if known.explicit else ("table",)
         return self._default_table(model), ("table",)
 
     def _known_field(self, model: str, name: str) -> _Field | None:
@@ -520,17 +631,28 @@ class _Reader:
     def _field(self, name: str, node: Node) -> _Field:
         node = self.constants.resolve(node)
         if node.type != "call":
-            return _Field(column=name)
+            return _Field(column=name, assumed=True)
         kind, _ = callee(node)
         args = arguments(node)
         if kind in _MANY_TO_MANY:
             return _Field(column=None, type=kind, many_to_many=True)
-        column = f"{name}_id" if kind in _RELATIONS else name
-        if "db_column" in args.keyword and args.keyword["db_column"].type != "none":
-            explicit = self.constants.string(args.keyword["db_column"])
-            column = explicit.value if explicit is not None else column
+        # Subclasses such as TreeForeignKey keep the parent's column naming.
+        relation = kind in _RELATIONS or (kind or "").endswith(("ForeignKey", "OneToOneField"))
+        column = f"{name}_id" if relation else name
+        assumed = kind not in _RELATIONS | _PLAIN_FIELDS | _AUTO_FIELDS
+        db_column = args.keyword.get("db_column")
+        explicit = db_column is not None and db_column.type != "none"
+        if explicit:
+            value = self.constants.string(db_column)
+            column = value.value if value is not None else column
+            assumed = value is None
         sizes = [f"{k}={text(args.keyword[k])}" for k in _SIZE_ARGUMENTS if k in args.keyword]
-        return _Field(column, f"{kind}({', '.join(sizes)})" if sizes else kind)
+        return _Field(
+            column,
+            f"{kind}({', '.join(sizes)})" if sizes else kind,
+            explicit=explicit,
+            assumed=assumed,
+        )
 
     def _location(self, node: Node) -> Location:
         return Location(self.result.path, line(node))
@@ -554,6 +676,9 @@ class _Reader:
         assumed: tuple[str, ...] = (),
         unknown: tuple[str, ...] = (),
     ) -> None:
+        known = self.models.get(model.lower()) if model is not None else None
+        if known is not None and known.unmanaged and scope is Scope.BOTH:
+            scope = Scope.STATE
         self.result.changes.append(
             SchemaChange(
                 operation=operation,

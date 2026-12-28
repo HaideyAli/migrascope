@@ -58,6 +58,9 @@ def test_single_change(sql: str, operation: Op, expected: dict[str, object]) -> 
         ("bigserial PRIMARY KEY", Op.ADD_OPTIONAL_COLUMN),
         ("int GENERATED ALWAYS AS IDENTITY NOT NULL", Op.ADD_OPTIONAL_COLUMN),
         ("int NOT NULL", Op.ADD_REQUIRED_COLUMN),
+        ("serial8 NOT NULL", Op.ADD_OPTIONAL_COLUMN),
+        ("serial4 NOT NULL", Op.ADD_OPTIONAL_COLUMN),
+        ("int NOT NULL DEFAULT NULL::int", Op.ADD_REQUIRED_COLUMN),
         ("int PRIMARY KEY", Op.ADD_REQUIRED_COLUMN),
         ("int NOT NULL DEFAULT NULL", Op.ADD_REQUIRED_COLUMN),
     ],
@@ -149,3 +152,12 @@ def test_semicolon_inside_string_does_not_split() -> None:
     result = parse("UPDATE t SET a = 'x;y'; DROP TABLE b")
     assert result.unresolved == []
     assert [c.table for c in result.changes] == ["b"]
+
+
+@pytest.mark.parametrize("prefix", ["", "CONSTRAINT pk "])
+def test_primary_key_makes_columns_not_null(prefix: str) -> None:
+    result = parse(f"ALTER TABLE t ADD {prefix}PRIMARY KEY (a, b)")
+    assert [(c.operation, c.column) for c in result.changes] == [
+        (Op.SET_NOT_NULL, "a"),
+        (Op.SET_NOT_NULL, "b"),
+    ]

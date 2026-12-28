@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import warnings
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import tree_sitter_python
@@ -79,23 +81,84 @@ class StringValue:
     follows_source: bool
 
 
-class Constants:
-    """Names assigned exactly once at module or class level."""
+_MUTATORS = {"append", "extend", "insert", "pop", "remove", "clear", "update", "sort", "reverse"}
+_NEW_SCOPES = {"function_definition", "class_definition", "lambda"}
 
-    def __init__(self, *blocks: Node) -> None:
-        self._values: dict[str, Node | None] = {}
-        for block in blocks:
-            for statement in children(block):
-                if statement.type != "expression_statement":
-                    continue
-                for expression in children(statement):
-                    left = expression.child_by_field_name("left")
-                    if left is None or left.type != "identifier":
-                        continue
-                    name = text(left)
-                    right = expression.child_by_field_name("right")
-                    single = expression.type == "assignment" and name not in self._values
-                    self._values[name] = right if single else None
+
+class Constants:
+    """Names whose value can be read off the source.
+
+    A name counts only if it is assigned once, directly in one of ``blocks``, and never
+    rebound or mutated elsewhere. Anything less certain is left unresolved.
+    """
+
+    def __init__(self, root: Node, *blocks: Node) -> None:
+        self._values: dict[str, Node] = {}
+        self._uncertain: set[str] = set()
+        self._active: set[int] = set()
+        self._blocks = {block.id for block in (root, *blocks)}
+        self._scan(root)
+
+    def _scan(self, root: Node) -> None:
+        stack = [(root, False)]
+        while stack:
+            node, local = stack.pop()
+            self._visit(node, local)
+            if node.type in _NEW_SCOPES:
+                body = node.child_by_field_name("body")
+                local = body is None or body.id not in self._blocks
+            stack.extend((child, local) for child in node.named_children)
+
+    def _visit(self, node: Node, local: bool) -> None:
+        kind = node.type
+        if kind in ("assignment", "augmented_assignment"):
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            if left is None or right is None:
+                return
+            if left.type in ("subscript", "attribute"):
+                self._uncertain.add(text(_base(left)))
+            elif not local:
+                statement = node.parent
+                direct = (
+                    statement is not None
+                    and statement.parent is not None
+                    and statement.parent.id in self._blocks
+                )
+                name = text(left)
+                if kind == "assignment" and left.type == "identifier" and direct:
+                    if name in self._values:
+                        self._uncertain.add(name)
+                    self._values[name] = right
+                else:
+                    self._uncertain.update(_identifiers(left))
+        elif kind == "call":
+            function = node.child_by_field_name("function")
+            if function is not None and function.type == "attribute":
+                method = function.child_by_field_name("attribute")
+                if method is not None and text(method) in _MUTATORS:
+                    self._uncertain.add(text(_base(function)))
+        elif kind in ("global_statement", "delete_statement"):
+            self._uncertain.update(_identifiers(node))
+        elif local:
+            return
+        elif kind in ("import_statement", "import_from_statement"):
+            for child in node.children_by_field_name("name"):
+                alias = child.child_by_field_name("alias")
+                self._uncertain.add(text(alias or child).split(".")[0])
+        elif kind in ("for_statement", "named_expression"):
+            target = node.child_by_field_name("left") or node.child_by_field_name("name")
+            if target is not None:
+                self._uncertain.update(_identifiers(target))
+        elif kind == "as_pattern_target":
+            self._uncertain.update(_identifiers(node))
+        elif kind in ("function_definition", "class_definition"):
+            name_node = node.child_by_field_name("name")
+            if name_node is not None:
+                self._uncertain.add(text(name_node))
+
+    def _value(self, name: str) -> Node | None:
+        return None if name in self._uncertain else self._values.get(name)
 
     def resolve(self, node: Node) -> Node:
         seen: set[str] = set()
@@ -104,35 +167,72 @@ class Constants:
                 node = children(node)[0]
             elif node.type == "identifier" and text(node) not in seen:
                 seen.add(text(node))
-                target = self._values.get(text(node))
+                target = self._value(text(node))
                 if target is None:
                     return node
                 node = target
             else:
                 return node
 
-    def string(self, node: Node | None, depth: int = 0) -> StringValue | None:
+    def string(self, node: Node | None) -> StringValue | None:
         """The string a node evaluates to, or None if that needs running code."""
-        if node is None or depth > 50:
+        if node is None:
             return None
         node = self.resolve(node)
         if node.type == "string":
             return _literal(node)
-        if node.type == "concatenated_string":
-            return self._join(children(node), node, depth)
-        if node.type == "binary_operator":
-            operator = node.child_by_field_name("operator")
-            left = node.child_by_field_name("left")
-            right = node.child_by_field_name("right")
-            if operator is not None and text(operator) == "+" and left and right:
-                return self._join([left, right], node, depth)
-        return None
-
-    def _join(self, parts: list[Node], whole: Node, depth: int) -> StringValue | None:
-        values = [self.string(part, depth + 1) for part in parts]
-        if any(v is None for v in values):
+        # A name defined in terms of itself would otherwise recurse forever.
+        if node.id in self._active:
             return None
-        return StringValue("".join(v.value for v in values if v), line(whole), False)
+        self._active.add(node.id)
+        try:
+            if node.type == "concatenated_string":
+                return self._join(children(node), node)
+            if node.type == "binary_operator":
+                operator = node.child_by_field_name("operator")
+                left = node.child_by_field_name("left")
+                right = node.child_by_field_name("right")
+                if operator is not None and text(operator) == "+" and left and right:
+                    return self._join([left, right], node)
+            return None
+        finally:
+            self._active.discard(node.id)
+
+    def _join(self, parts: list[Node], whole: Node) -> StringValue | None:
+        values = []
+        for part in parts:
+            value = self.string(part)
+            if value is None:
+                return None
+            values.append(value.value)
+        return StringValue("".join(values), line(whole), False)
+
+    def boolean(self, node: Node | None) -> bool | None:
+        if node is None:
+            return None
+        return {"true": True, "false": False}.get(self.resolve(node).type)
+
+
+def _base(node: Node) -> Node:
+    """The leftmost name in a chain such as ``name[0].attribute``."""
+    while node.type in ("subscript", "attribute"):
+        inner = node.child_by_field_name("value") or node.child_by_field_name("object")
+        if inner is None:
+            break
+        node = inner
+    return node
+
+
+def _identifiers(node: Node) -> set[str]:
+    return {text(n) for n in walk(node) if n.type == "identifier"}
+
+
+def walk(node: Node) -> Iterator[Node]:
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        stack.extend(reversed(current.named_children))
 
 
 def _literal(node: Node) -> StringValue | None:
@@ -140,16 +240,13 @@ def _literal(node: Node) -> StringValue | None:
         return None
     source = text(node)
     try:
-        value = ast.literal_eval(source)
+        with warnings.catch_warnings():
+            # Warnings quote the source, which must not leak from held-out repositories.
+            warnings.simplefilter("ignore")
+            value = ast.literal_eval(source)
     except (SyntaxError, ValueError):
         return None
     if not isinstance(value, str):
         return None
     follows = value.count("\n") == source.count("\n")
     return StringValue(value, line(node), follows)
-
-
-def boolean(node: Node | None) -> bool | None:
-    if node is None:
-        return None
-    return {"true": True, "false": False}.get(node.type)

@@ -151,7 +151,7 @@ def test_add_many_to_many_adds_no_column() -> None:
 def test_alter_field_reports_what_it_cannot_know() -> None:
     result = parse("migrations.AlterField('customer', 'age', models.BigIntegerField())")
     assert [(c.operation, c.unknown) for c in result.changes] == [
-        (Op.CHANGE_TYPE, ("old_type",)),
+        (Op.CHANGE_TYPE, ("old_type", "old_column")),
         (Op.SET_NOT_NULL, ("old_nullability",)),
     ]
 
@@ -311,3 +311,143 @@ def test_harmless_operations_are_listed_as_ignored() -> None:
     result = parse("migrations.AlterModelOptions(name='customer', options={})")
     assert (result.changes, result.unresolved) == ([], [])
     assert [i.operation for i in result.ignored] == ["AlterModelOptions"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from .base import OPS\nOPS = OPS + [{DELETE}]\n{CLASS} OPS\n",
+        "{CLASS} []\n    operations = operations + [{DELETE}]\n",
+        "A = B + [{DELETE}]\nB = A + []\n{CLASS} A\n",
+    ],
+)
+def test_self_referencing_operations_do_not_recurse(source: str) -> None:
+    result = parse_source(source)
+    assert result.unresolved
+
+
+def test_self_referencing_string_does_not_recurse() -> None:
+    result = parse_source("A = B + B\nB = A + A\n{CLASS} [migrations.RunSQL(A)]\n")
+    assert [u.reason for u in result.unresolved] == ["SQL text is computed"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "{CLASS} []\nMigration.operations.append({DELETE})\n",
+        "{CLASS} []\nMigration.operations += [{DELETE}]\n",
+        "OPS = []\nOPS.append({DELETE})\n{CLASS} OPS\n",
+        "OPS = []\nfor m in 'ab':\n    OPS.append({DELETE})\n{CLASS} OPS\n",
+        "OPS = []\ndef add():\n    OPS.append({DELETE})\nadd()\n{CLASS} OPS\n",
+        "OPS = [None]\nOPS[0] = {DELETE}\n{CLASS} OPS\n",
+        "{CLASS} []\n    def __init__(self):\n        self.operations = [{DELETE}]\n",
+        "{CLASS} []\n    while X:\n        operations.append({DELETE})\n",
+        "{CLASS} []\n    operations.append({DELETE})\n",
+    ],
+)
+def test_operations_changed_by_code_are_unresolved(source: str) -> None:
+    assert len(parse_source(source).unresolved) == 1
+
+
+def test_conditionally_reassigned_constant_is_not_trusted() -> None:
+    result = parse_source(
+        "T = 'DROP TABLE a'\nif X:\n    T = 'DROP TABLE b'\n{CLASS} [migrations.RunSQL(T)]\n"
+    )
+    assert result.changes == []
+    assert len(result.unresolved) == 1
+
+
+def test_same_name_inside_a_function_does_not_hide_a_constant() -> None:
+    source = "T = 'DROP TABLE a'\ndef f():\n    T = 1\n{CLASS} [migrations.RunSQL(T)]\n"
+    assert [c.table for c in parse_source(source).changes] == ["a"]
+
+
+def parse_source(template: str) -> ParsedMigration:
+    source = template.replace("{DELETE}", "migrations.DeleteModel('A')").replace(
+        "{CLASS}", "class Migration(migrations.Migration):\n    operations ="
+    )
+    return parse_django(source.encode(), PATH)
+
+
+def test_field_rename_that_keeps_its_column() -> None:
+    result = parse(
+        "migrations.AlterField('c', 'email', models.EmailField(db_column='email')),"
+        "migrations.RenameField('c', 'email', 'contact')"
+    )
+    rename = result.changes[-1]
+    assert (rename.scope, rename.column, rename.new_column) == (Scope.STATE, "email", "email")
+
+
+def test_model_rename_that_keeps_its_table() -> None:
+    result = parse(
+        "migrations.AlterModelTable('order', 'shop_order'),migrations.RenameModel('Order', 'Sale')"
+    )
+    rename = result.changes[-1]
+    assert (rename.scope, rename.new_table) == (Scope.STATE, "shop_order")
+
+
+def test_alter_field_can_rename_the_column() -> None:
+    result = parse(
+        "migrations.AddField('c', 'x', models.TextField(null=True)),"
+        "migrations.AlterField('c', 'x', models.TextField(null=True, db_column='y'))"
+    )
+    change = result.changes[-1]
+    assert (change.operation, change.column, change.new_column) == (Op.RENAME_COLUMN, "x", "y")
+
+
+@pytest.mark.parametrize(
+    ("definition", "operation", "column", "assumed", "unknown"),
+    [
+        ("models.TextField(null=YES)", Op.ADD_OPTIONAL_COLUMN, "x", (), ()),
+        ("models.NullBooleanField()", Op.ADD_OPTIONAL_COLUMN, "x", (), ()),
+        ("models.TextField(null=S.N)", Op.ADD_REQUIRED_COLUMN, "x", (), ("nullability",)),
+        ("TreeForeignKey('c', null=True)", Op.ADD_OPTIONAL_COLUMN, "x_id", ("column",), ()),
+        ("MoneyField(null=True)", Op.ADD_OPTIONAL_COLUMN, "x", ("column",), ()),
+        ("models.TextField(db_column=C, null=YES)", Op.ADD_OPTIONAL_COLUMN, "x", ("column",), ()),
+    ],
+)
+def test_uncertain_field_details_are_marked(
+    definition: str,
+    operation: Op,
+    column: str,
+    assumed: tuple[str, ...],
+    unknown: tuple[str, ...],
+) -> None:
+    change = only(f"migrations.AddField('c', 'x', {definition})", before="YES = True")
+    assert (change.operation, change.column) == (operation, column)
+    assert (change.assumed, change.unknown) == (("table", *assumed), unknown)
+
+
+@pytest.mark.parametrize("option", ["'proxy': True", "'managed': False"])
+def test_deleting_a_model_without_a_table_leaves_the_database_alone(option: str) -> None:
+    create = CREATE.replace("OPTIONS", option)
+    assert only(create + "migrations.DeleteModel('Order')").scope is Scope.STATE
+
+
+def test_managed_model_still_drops_its_table() -> None:
+    create = CREATE.replace("OPTIONS", "'managed': True")
+    assert only(create + "migrations.DeleteModel('Order')").scope is Scope.BOTH
+
+
+def test_state_half_of_database_only_sql_is_discarded() -> None:
+    result = parse(
+        "migrations.SeparateDatabaseAndState(database_operations=[migrations.RunSQL("
+        "'DROP TABLE a', state_operations=[migrations.DeleteModel('A')])])"
+    )
+    assert [(c.table, c.scope) for c in result.changes] == [("a", Scope.DATABASE)]
+
+
+def test_mixin_that_shares_a_south_name_is_still_read() -> None:
+    source = b"class Migration(DataMigration, migrations.Migration):\n"
+    source += b"    operations = [migrations.DeleteModel('A')]\n"
+    assert len(parse_django(source, PATH).changes) == 1
+
+
+@pytest.mark.parametrize("empty", ["[]", "()"])
+def test_empty_replaces_is_not_squashed(empty: str) -> None:
+    assert not parse("", body=f"replaces = {empty}").squashed
+
+
+def test_warnings_do_not_quote_the_source(recwarn: pytest.WarningsRecorder) -> None:
+    parse(r"migrations.RunSQL('SELECT \S')")
+    assert len(recwarn) == 0
