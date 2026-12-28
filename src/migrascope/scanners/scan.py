@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -35,6 +36,8 @@ class ProjectScanner:
         self.database = database
         project = Project(files)
         self.index = ModelIndex(project)
+        # Long expressions nest deeply in the syntax tree, and each level takes several calls.
+        sys.setrecursionlimit(max(sys.getrecursionlimit(), 10_000))
         self._python = PythonScanner(project, self.index, database)
 
     def scan(self, paths: Iterable[str] | None = None) -> ProjectScan:

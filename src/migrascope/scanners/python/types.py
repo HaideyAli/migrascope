@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import IntEnum
+from typing import Literal
 
 from migrascope.scanners.python.models import ModelKey
 from migrascope.scanners.python.project import Symbol
@@ -33,6 +33,8 @@ class Query:
     certainty: Certainty = Certainty.INFERRED
     # Names added by annotate(), which are not columns.
     extra: frozenset[str] = frozenset()
+    # After values() it yields dictionaries, and after values_list() tuples.
+    rows: Literal["dict", "tuple"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,12 +111,19 @@ def stored(types: Types) -> Types:
     )
 
 
+def row_of(query: Query) -> Types:
+    """One result of a query."""
+    if query.rows == "dict":
+        return (Row(query.model, query.certainty),)
+    return (Instance(query.model, query.certainty),) if query.rows is None else UNKNOWN
+
+
 def items(types: Types) -> Types:
     """What iterating over a value yields."""
     result: list[Types] = []
     for t in types:
         if isinstance(t, Query):
-            result.append((Instance(t.model, t.certainty),))
+            result.append(row_of(t))
         elif isinstance(t, Many):
             result.append(t.item)
         elif isinstance(t, Pair):
@@ -124,7 +133,3 @@ def items(types: Types) -> Types:
 
 def many(types: Types) -> Types:
     return (Many(types),) if types else UNKNOWN
-
-
-def models(types: Iterable[Type]) -> list[tuple[ModelKey, Certainty]]:
-    return [(t.model, t.certainty) for t in types if isinstance(t, Instance | Query | ModelClass)]

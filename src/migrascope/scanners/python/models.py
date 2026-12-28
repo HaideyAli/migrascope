@@ -64,6 +64,8 @@ class ModelField:
     one_to_one: bool = False
     related_name: str | None = None
     related_query_name: str | None = None
+    # The column was named in a way that could not be read.
+    assumed: bool = False
     # Gone from the code, but remembered so that remaining uses can be found.
     removed: bool = False
     # Real fields behind a composite such as MoneyField(amount_field="price_amount").
@@ -77,6 +79,9 @@ class ModelInfo:
     symbol: Symbol
     table: str
     abstract: bool = False
+    # The table was named in a way that could not be read.
+    assumed: bool = False
+    default_related_name: str | None = None
     # Fields declared here or on an abstract base. Those on a parent table are reached by it.
     fields: dict[str, ModelField] = field(default_factory=dict)
     # Concrete models this one extends, each with its own table.
@@ -279,7 +284,7 @@ class ModelIndex:
         bases: dict[bytes, set[bytes]] = {}
         found: dict[str, list[bytes]] = {}
         aliases: dict[bytes, set[bytes]] = {}
-        for path in sorted(self.project.files):
+        for path in sorted(self.project.files, key=settings_order):
             if not path.endswith(".py") or "/migrations/" in f"/{path}":
                 continue
             source = self.project.files[path]
@@ -305,13 +310,15 @@ class ModelIndex:
                     pending.append(child)
         return [
             (path, [n.decode() for n in dict.fromkeys(names) if n in reached])
-            for path, names in found.items()
+            for path, names in sorted(found.items())
             if not reached.isdisjoint(names)
         ]
 
     _user_name: str | None = None
 
     def _read_user_model(self, path: str) -> None:
+        if self._user_name is not None:
+            return
         module = self.project.module(path)
         node = module.definitions.get("AUTH_USER_MODEL")
         value = module.constants.string(node.child_by_field_name("right")) if node else None
@@ -369,12 +376,13 @@ class ModelIndex:
         explicit_app = constants.string(_assigned(meta.get("app_label")))
         if explicit_app is not None:
             app = explicit_app.value
-        db_table = constants.string(_assigned(meta.get("db_table")))
+        db_table = self._constant(module, _assigned(meta.get("db_table")))
         model = ModelInfo(
             key=(app, name.lower()),
             name=name,
             symbol=symbol,
-            table=db_table.value if db_table is not None else f"{app}_{name.lower()}",
+            table=db_table or f"{app}_{name.lower()}",
+            assumed="db_table" in meta and db_table is None,
             abstract=constants.boolean(_assigned(meta.get("abstract"))) is True,
             proxy=constants.boolean(_assigned(meta.get("proxy"))) is True,
         )
@@ -384,6 +392,14 @@ class ModelIndex:
         if model.key in self.models:
             return
         model.chain, outside = self._chain(symbol)
+        for ancestor in model.chain:
+            if ancestor.node is None or ancestor.module is None:
+                continue
+            named = _assigned(_meta(ancestor.node).get("default_related_name"))
+            if named is not None:
+                shared = self._constant(ancestor.module, named)
+                model.default_related_name = _fill(shared, model) if shared else None
+                break
         self.models[model.key] = model
         self.by_class[symbol.key] = model
         if not model.abstract:
@@ -394,6 +410,21 @@ class ModelIndex:
                 model.fields[column] = ModelField(column, column)
             if not base.startswith(("django.", "typing", "object", "abc")):
                 model.open_ended = True
+
+    def _constant(self, module: Module, node: Node | None) -> str | None:
+        """A string written here, or a constant imported from another project file."""
+        if node is None:
+            return None
+        known = module.constants.string(node)
+        if known is not None:
+            return known.value
+        if node.type not in ("identifier", "attribute"):
+            return None
+        symbol = self.project.resolve(module, text(node))
+        if symbol is None or symbol.module is None or symbol.module is module:
+            return None
+        known = symbol.module.constants.string(_assigned(symbol.node))
+        return known.value if known is not None else None
 
     def _link(self, model: ModelInfo) -> None:
         """Fill in fields and relations, once every model is known."""
@@ -449,6 +480,10 @@ class ModelIndex:
             if not _FIELD_CLASS.fullmatch(kind):
                 continue
             parsed = read_field(name, value, symbol.module.constants)
+            column, assumed = parsed.column, False
+            if "db_column" in args.keyword:
+                written = self._constant(symbol.module, args.keyword["db_column"])
+                column, assumed = written or column, written is None
             related = constants.string(args.keyword.get("related_name"))
             query = constants.string(args.keyword.get("related_query_name"))
             parts = tuple(
@@ -459,7 +494,8 @@ class ModelIndex:
             model.fields[name] = ModelField(
                 name=name,
                 # A composite field has no column of its own.
-                column=None if parts else parsed.column,
+                column=None if parts else column,
+                assumed=assumed,
                 parts=parts,
                 file=symbol.module.path,
                 line=line(node),
@@ -489,9 +525,10 @@ class ModelIndex:
         if target is None or (item.related_name or "").endswith("+"):
             return
         default = model.key[1]
-        accessor = item.related_name or (default if item.one_to_one else f"{default}_set")
+        shared = item.related_name or model.default_related_name
+        accessor = shared or (default if item.one_to_one else f"{default}_set")
         target.reverse[accessor] = (model.key, item)
-        query = item.related_query_name or item.related_name or default
+        query = item.related_query_name or shared or default
         target.reverse_query[query] = (model.key, item)
 
     def _read_managers(self, model: ModelInfo) -> None:
@@ -502,7 +539,7 @@ class ModelIndex:
                 if value is None or value.type != "call":
                     continue
                 source = text(value)
-                if not re.search(
+                if name != "objects" and not re.search(
                     r"Manager|QuerySet|from_queryset|as_manager", source.split("(")[0]
                 ):
                     continue
@@ -526,7 +563,19 @@ class ModelIndex:
 
     def _use_query_class(self, symbol: Symbol, key: ModelKey) -> None:
         for current in self._chain(symbol)[0]:
-            self.query_classes.setdefault(current.key, set()).add(key)
+            known = self.query_classes.setdefault(current.key, set())
+            if key in known:
+                continue
+            known.add(key)
+            for base in base_nodes(current.node) if current.node is not None else []:
+                # class M(Manager.from_queryset(Q))
+                if base.type == "call" and current.module is not None:
+                    self._read_manager(current.module, text(base), key)
+
+
+def settings_order(path: str) -> tuple[bool, str]:
+    """Settings used for tests may swap in a different user model, so they come last."""
+    return "test" in path, path
 
 
 def _meta(node: Node) -> dict[str, Node]:

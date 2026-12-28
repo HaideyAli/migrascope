@@ -97,7 +97,9 @@ def _words(model: str) -> str:
 
 def _field_rules(field: str) -> _Rules:
     name = re.escape(field)
-    lookup = rf"(?:\w+__)*{name}(?:_id)?(?:__\w+)*"
+    # \w already matches underscores, so repeating these groups would only add ways to match the
+    # same text, and a long run of underscores would take exponential time.
+    lookup = rf"(?:\w+__)?{name}(?:_id)?(?:__\w+)?"
     return [
         ("attribute access", re.compile(rf"\.{name}(?:_id)?\b")),
         (
@@ -137,7 +139,7 @@ def _model_rules(model: str, table: str) -> _Rules:
         ("reverse accessor", re.compile(rf"\b(?:{lower}|{snake})_set\b|\.{accessor}\b")),
         (
             "reverse lookup",
-            re.compile(rf"(?:[(,]\s*|^\s*|['\"-])(?:\w+__)*{accessor}(?:__\w+|=(?!=))"),
+            re.compile(rf"(?:[(,]\s*|^\s*|['\"-])(?:\w+__)?{accessor}(?:__\w+|=(?!=))"),
         ),
         ("table in SQL", re.compile(rf"\b{re.escape(table)}\b", re.IGNORECASE)),
     ]

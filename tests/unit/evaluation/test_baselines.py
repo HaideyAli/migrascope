@@ -97,3 +97,9 @@ def test_regex_model_rules() -> None:
 def test_development_case_ids_are_unique() -> None:
     ids = [c.id for c in load_cases("dev")]
     assert len(ids) == len(set(ids))
+
+
+def test_regex_handles_long_runs_of_underscores_quickly() -> None:
+    source = f"OrderLine\nprint('{'_' * 5000}')\nx.email\n"
+    assert lines(regex.predict, source, case()) == [3]
+    assert lines(regex.predict, source, case(field=None)) == [1]

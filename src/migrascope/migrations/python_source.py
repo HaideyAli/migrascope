@@ -49,6 +49,8 @@ class Arguments:
     keyword: dict[str, Node]
     # *args or **kwargs is present, so a missing argument may still be supplied.
     has_splat: bool
+    # What follows * or **.
+    splats: tuple[Node, ...] = ()
 
     def get(self, position: int, name: str) -> Node | None:
         if name in self.keyword:
@@ -59,8 +61,11 @@ class Arguments:
 def arguments(call: Node) -> Arguments:
     positional: list[Node] = []
     keyword: dict[str, Node] = {}
-    has_splat = False
+    splats: list[Node] = []
     node = call.child_by_field_name("arguments")
+    if node is not None and node.type == "generator_expression":
+        # f(x for x in y) has no argument list of its own.
+        return Arguments([node], {}, False)
     for child in children(node) if node is not None else []:
         if child.type == "keyword_argument":
             name = child.child_by_field_name("name")
@@ -68,10 +73,10 @@ def arguments(call: Node) -> Arguments:
             if name is not None and value is not None:
                 keyword[text(name)] = value
         elif child.type in ("list_splat", "dictionary_splat"):
-            has_splat = True
+            splats += children(child)
         else:
             positional.append(child)
-    return Arguments(positional, keyword, has_splat)
+    return Arguments(positional, keyword, bool(splats), tuple(splats))
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,14 +251,19 @@ def template(constants: Constants, node: Node, *, braces: bool = False) -> Templ
     dynamic = False
     length = 0
 
+    percent = False
+
     def add(value: str, source_line: int, follows: bool) -> None:
-        nonlocal length
+        nonlocal length, dynamic
+        if percent and _PERCENT.search(value):
+            value = _PERCENT.sub(PLACEHOLDER, value)
+            dynamic = True
         pieces.append((length, source_line, follows))
         parts.append(value)
         length += len(value)
 
     def visit(current: Node, depth: int) -> bool:
-        nonlocal dynamic
+        nonlocal dynamic, percent
         current = constants.resolve(current)
         if depth > 30:
             return False
@@ -286,7 +296,10 @@ def template(constants: Constants, node: Node, *, braces: bool = False) -> Templ
             if operator is None or left is None or right is None:
                 return False
             if text(operator) == "%":
-                return visit(left, depth + 1)
+                outer, percent = percent, True
+                known_left = visit(left, depth + 1)
+                percent = outer
+                return known_left
             if text(operator) == "+":
                 start = length
                 if not visit(left, depth + 1):
@@ -303,6 +316,10 @@ def template(constants: Constants, node: Node, *, braces: bool = False) -> Templ
     if not visit(node, 0) or not pieces:
         return None
     return Template("".join(parts), tuple(pieces), dynamic)
+
+
+# What the % operator fills in. A query parameter looks the same but is passed separately.
+_PERCENT = re.compile(r"%(?:\(\w+\))?[sdri]")
 
 
 def _has_string(node: Node) -> bool:
@@ -344,5 +361,9 @@ def _literal(node: Node) -> StringValue | None:
         return None
     if not isinstance(value, str):
         return None
-    follows = value.count("\n") == source.count("\n")
-    return StringValue(value, line(node), follows)
+    first = line(node)
+    breaks = source.count("\n")
+    if re.match(r"[A-Za-z]*(?:\"{3}|'{3})\\\r?\n", source):
+        # An escaped line break right after the quotes: the text starts one line down.
+        first, breaks = first + 1, breaks - 1
+    return StringValue(value, first, value.count("\n") == breaks)

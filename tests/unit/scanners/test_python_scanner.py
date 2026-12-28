@@ -14,6 +14,7 @@ from migrascope.core.types import ANY_TABLE, Access, Confidence, Reference
 from migrascope.scanners.python.models import ModelIndex
 from migrascope.scanners.python.project import Project
 from migrascope.scanners.python.scanner import FileScan, PythonScanner
+from migrascope.scanners.scan import scan_project
 from migrascope.schema.state import Column, Database, Table
 
 MODELS = """
@@ -125,6 +126,83 @@ HEADER = (
 )
 
 EXAMPLES = {
+    "queries on unknown values": """
+def show(qs, name):
+    qs.filter(total=1)  #: ?.total?
+    qs.order_by("-total", "nothing")  #: ?.total?
+    qs.create(status=1)  #: ?.status?
+    F("total")  #: ?.total?
+    qs.first().get_status_display()  #: ?.status?
+class View:
+    def get(self):
+        return super().get_queryset().filter(total=1)  #: ?.total?
+""",
+    "plural names that are queried": """
+def show(customers):
+    customers.filter(email="x")  #: Customer.email?
+""",
+    "chains after values": """
+Order.objects.values("status").filter(total=1)  #: Order Order.status Order.total
+Order.objects.values_list("status").order_by("total")  #: Order Order.status Order.total
+Order.objects.values("status").annotate(n=Sum("total"))  #: Order Order.status Order.total
+Order.objects.values("total").first()["total"]  #: Order Order.total
+for row in Order.objects.values("total"):  #: Order Order.total
+    row.get("total")  #: Order.total
+""",
+    "splat arguments": """
+def show(o: Order, os: list[Order]):  #: Order
+    print(*[z.total for z in os])  #: Order.total
+    print(**{"a": o.status})  #: Order.status
+    Order.objects.filter(**{"total": o.status})  #: Order Order.total Order.status
+    print(*Order.objects.filter(total=1))  #: Order Order.total
+""",
+    "computed field names": """
+COLUMNS = ["total", "status"]  #: Order.total Order.status
+Order.objects.values(*COLUMNS)  #: Order
+def show(name, flag, d):
+    Order.objects.order_by(name)  #: Order !
+    Order.objects.only(f"{name}total")  #: Order !
+    Order.objects.values("total" if flag else "status")  #: Order Order.total Order.status
+    Order(**d)  #: Order !
+    Order.objects.filter(Q(**d))  #: Order !
+""",
+    "sql built with percent": """
+def show(cursor, table, o: Order):  #: Order
+    cursor.execute("SELECT total FROM %s" % table)  #: !
+    cursor.execute("SELECT %s FROM shop_order" % table)  #: Order? !
+    cursor.execute(f"SELECT total FROM shop_order WHERE id = {o.status}")  #: Order? Order.id? Order.total? Order.status !
+""",
+    "generator as the only argument": """
+def show(os: list[Order]):  #: Order
+    sum(q.total for q in os)  #: Order.total
+""",
+    "cursor with an unusual name": """
+def show(connection, sql):
+    with connection.cursor() as c:
+        c.execute(sql)  #: !
+""",
+    "field from _meta": """
+Order._meta.get_field("total")  #: Order Order.total
+""",
+    "fieldset titles are not fields": """
+class TagAdmin(ModelAdmin):
+    model = Tag  #: Tag
+    fieldsets = [("label", {"description": "label", "fields": ["label"]})]  #: Tag.label
+    extra_kwargs = {}
+class OtherAdmin(ModelAdmin):
+    model = Tag  #: Tag
+    fieldsets = [("label", {"fields": []})]
+""",
+    "serializers that extend others": """
+class Small(ModelSerializer):
+    buyer = CharField(source="customer.email")  #: Order.customer Customer.email
+    class Meta:
+        model = Order  #: Order
+        fields = ["total"]  #: Order.total
+class Big(Small):
+    class Meta(Small.Meta):
+        fields = Small.Meta.fields + ["status"]  #: Order.status
+""",
     "filter keywords": """
 Order.objects.filter(total=1)  #: Order Order.total
 Order.objects.exclude(status__in=[], total__gt=2)  #: Order Order.status Order.total
@@ -252,6 +330,7 @@ def show(order: int, customer: Basket):
 def show(order, customers, total):
     order.total  #: Order.total?
     order.nothing
+    order.email  #: ?.email?
     for c in customers:
         c.email  #: Customer.email?
     total.real
@@ -287,7 +366,7 @@ def show(o: Order, name):  #: Order
     getattr(o, "total")  #: Order.total
     setattr(o, "status", 1)  #: Order.status
     getattr(o, name)  #: !
-    getattr(name, "total")
+    getattr(name, "total")  #: ?.total?
 """,
     "rows": """
 for row in Order.objects.values("total"):  #: Order Order.total
@@ -607,3 +686,102 @@ def test_result_does_not_depend_on_scan_order() -> None:
 def test_naming_an_abstract_model_uses_no_table() -> None:
     result = scan("from shop.models import Stamped\ndef f(x: Stamped):\n    return x.created\n")
     assert {(r.table, r.column) for r in result.references} == {("shop_order", "created")}
+
+
+def test_sql_that_starts_on_the_line_after_the_quotes_keeps_its_lines() -> None:
+    code = 'cursor.execute("""\\\nSELECT id,\n  total\nFROM shop_order""")\n'
+    found = {(r.column, r.location.line) for r in scan(code).references if r.column}
+    assert found == {("id", 2), ("total", 3)}
+
+
+def project_scan(files: dict[str, str], path: str) -> FileScan:
+    project = Project({name: source.encode() for name, source in files.items()})
+    return PythonScanner(project, ModelIndex(project), Database()).scan(path)
+
+
+def test_table_and_column_names_can_be_imported_constants() -> None:
+    models = (
+        "from django.db import models\nfrom a.const import TABLE, COLUMN, missing\n"
+        "class A(models.Model):\n    x = models.TextField(db_column=COLUMN)\n"
+        "    y = models.TextField(db_column=missing())\n"
+        "    class Meta:\n        db_table = TABLE\n"
+    )
+    files = {
+        "a/__init__.py": "",
+        "a/const.py": "TABLE = 'real'\nCOLUMN = 'real_x'\n",
+        "a/models.py": models,
+        "a/v.py": "from a.models import A\nA.objects.filter(x=1, y=2)\n",
+    }
+    found = {r.column: (r.table, r.confidence) for r in project_scan(files, "a/v.py").references}
+    assert found["real_x"] == ("real", Confidence.HIGH)
+    assert found["y"] == ("real", Confidence.LOW)
+
+
+def test_abstract_field_is_not_reported_on_a_table_that_inherits_it_from_a_parent() -> None:
+    models = (
+        "from django.db import models\nclass Base(models.Model):\n    note = models.TextField()\n"
+        "    class Meta:\n        abstract = True\n    def f(self):\n        return self.note\n"
+        "class Page(Base):\n    pass\nclass Blog(Page):\n    pass\n"
+        "class Plain(Base):\n    note = None\n"
+    )
+    found = project_scan({"z/__init__.py": "", "z/models.py": models}, "z/models.py").references
+    assert {r.table for r in found if r.column == "note"} == {"z_page"}
+
+
+def test_queryset_methods_behind_a_from_queryset_base() -> None:
+    managers = (
+        "from django.db import models\nclass Q(models.QuerySet):\n    def paid(self):\n"
+        "        return self.filter(status=1)\n"
+        "class M(models.Manager.from_queryset(Q)):\n    pass\n"
+    )
+    models = (
+        "from django.db import models\nfrom b.managers import M\nclass A(models.Model):\n"
+        "    status = models.TextField()\n    objects = M()\n"
+    )
+    files = {"b/__init__.py": "", "b/managers.py": managers, "b/models.py": models}
+    found = project_scan(files, "b/managers.py").references
+    assert [(r.table, r.column) for r in found] == [("b_a", "status")]
+
+
+def test_classmethod_constructor() -> None:
+    models = (
+        "from django.db import models\nclass A(models.Model):\n    x = models.TextField()\n"
+        "    @classmethod\n    def make(cls, v):\n        return cls(x=v)\n"
+    )
+    found = project_scan({"c/__init__.py": "", "c/models.py": models}, "c/models.py").references
+    assert (6, "x", Access.WRITE) in {(r.location.line, r.column, r.access) for r in found}
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {
+            "x.py": "def f(order):\n    order.buyer.email\n",
+            "y.py": "from shop.models import Order\ndef f(o: Order):\n    o.buyer.email\n",
+        },
+        {
+            "lib.py": "from shop.models import Order\ndef f20(): return Order.objects.get()\n"
+            + "".join(f"def f{n}(): return f{n + 1}()\n" for n in range(20)),
+            "x.py": "from lib import f0\nf0().total\n",
+            "y.py": "from lib import f10\nf10().total\n",
+        },
+        {
+            "lib.py": "from shop.models import Order\ndef a(n):\n    customer = b(n)\n"
+            "    return customer\ndef b(n):\n    if n:\n        return a(n)\n"
+            "    return Order.objects.get()\n",
+            "x.py": "from lib import a\na(1).total\na(1).email\n",
+            "y.py": "from lib import b\nb(1).total\nb(1).email\n",
+        },
+    ],
+    ids=["certainty", "depth", "recursion"],
+)
+def test_earlier_questions_do_not_change_an_answer(files: dict[str, str]) -> None:
+    assert scan_all(files, ["x.py", "y.py"]) == scan_all(files, ["y.py", "x.py"])
+
+
+def test_very_long_expressions_are_scanned() -> None:
+    files = {"long.py": "from shop.models import Order\nOrder().total" + " + 1" * 1500 + "\n"}
+    base = {"shop/__init__.py": "", "shop/models.py": MODELS, "shop/managers.py": MANAGERS}
+    encoded = {name: source.encode() for name, source in {**base, **files}.items()}
+    result = scan_project(encoded, Database(), ["long.py"])
+    assert "total" in {r.field for r in result.references}

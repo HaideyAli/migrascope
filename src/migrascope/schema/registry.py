@@ -218,7 +218,7 @@ class Registry:
 
     def _user_app(self) -> str | None:
         """The app that owns AUTH_USER_MODEL, if any settings file sets it to a literal."""
-        for path in sorted(self._files):
+        for path in sorted(self._files, key=lambda p: ("test" in p, p)):
             source = self._files[path]
             if path.endswith(".py") and b"AUTH_USER_MODEL" in source:
                 found = _USER_MODEL.search(source)
