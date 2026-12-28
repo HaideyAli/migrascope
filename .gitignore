@@ -8,3 +8,6 @@ dist/
 
 # Third-party clones used by the benchmark
 .repos/
+
+# Unscored per-case output
+benchmarks/results/raw/
