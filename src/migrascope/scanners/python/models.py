@@ -30,7 +30,7 @@ type ModelKey = tuple[str, str]
 
 # Both start with fixed text, which is far faster to look for than a word or a line start.
 _CLASS = re.compile(rb"class[ \t]+(\w+)[ \t]*\(([^)]*)\)")
-_ALIAS = re.compile(rb"as[ \t]+(\w+)")
+_ALIAS = re.compile(rb"\bas[ \t]+(\w+)")
 _LAST_WORD = re.compile(rb"(\w+)[ \t]+$")
 _USER_MODEL = re.compile(rb"^[ \t]*AUTH_USER_MODEL\b[^=\n]*=", re.MULTILINE)
 _FIELD_CLASS = re.compile(r"\w*(?:Field|ForeignKey|ParentalKey)|TaggableManager")
@@ -124,6 +124,8 @@ class ModelIndex:
         self.user_model: ModelKey | None = None
         # Classes that no longer exist, by name.
         self.removed: dict[str, list[ModelKey]] = {}
+        # Where those were defined, if the old code is known.
+        self._removed_names: dict[str, ModelKey] = {}
         self._apps: dict[str, str] = {}
         self._app_directories = {
             str(PurePosixPath(p).parent) for p in project.files if p.endswith("/apps.py")
@@ -206,6 +208,8 @@ class ModelIndex:
 
     def removed_class(self, dotted: str) -> ModelInfo | None:
         """The removed model that an import such as ``shop.models.Order`` used to mean."""
+        if dotted in self._removed_names:
+            return self.models[self._removed_names[dotted]]
         module, _, name = dotted.rpartition(".")
         path = self.project.path_of(module)
         for key in self.removed.get(name, ()):
@@ -224,6 +228,8 @@ class ModelIndex:
         self.by_name.setdefault(model.name.lower(), []).append(kept)
         self.by_table.setdefault(model.table, kept)
         self.removed.setdefault(model.name, []).append(model.key)
+        if model.symbol.module is not None:
+            self._removed_names[model.symbol.name] = model.key
 
     def keep_field(self, key: ModelKey, item: ModelField) -> None:
         """Remember a field that the code no longer defines."""
@@ -245,6 +251,17 @@ class ModelIndex:
             present.reverse |= before[0]
             present.reverse_query |= before[1]
             self.field_names |= set(present.reverse)
+
+    def removed_from(self) -> object:
+        """Everything that decides which name a removed class went by."""
+        if not self.removed:
+            return None
+        labels = {
+            folder: self.project.files.get(str(PurePosixPath(folder) / "apps.py"))
+            for folder in self._app_directories
+        }
+        names = sorted(self._removed_names.items())
+        return sorted(self.removed.items()), names, sorted(labels.items())
 
     def app_of(self, path: str) -> str:
         directory = PurePosixPath(path).parent

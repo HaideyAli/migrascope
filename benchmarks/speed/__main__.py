@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -126,9 +127,13 @@ def measure(repo: Repo, options: argparse.Namespace) -> None:
 
 def compare_digests(scans: list[Run], commits: list[str], in_full: list[str]) -> None:
     """A faster scan that finds anything else is a bug, not a result."""
+    compared = ("first", "cold", "full", "reused")
+    start = {scan["digest"] for scan in scans if scan["kind"] in ("first", "cold")}
+    if len(start) > 1:
+        raise SystemExit("the first version and this one found different things")
     for commit in commits:
         relevant = [scan for scan in scans if scan["commit"] == commit]
-        relevant = [scan for scan in relevant if scan["kind"] in ("full", "reused")]
+        relevant = [scan for scan in relevant if scan["kind"] in compared]
         if commit in in_full and "full" not in {scan["kind"] for scan in relevant}:
             raise SystemExit(f"{commit}: the full scan is missing")
         if len({scan["digest"] for scan in relevant}) != 1:
@@ -151,11 +156,14 @@ def run(mode: str, git_dir: Path, *arguments: object, source: Path | None = None
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
     script = Path(__file__).with_name("run.py")
     command = [sys.executable, str(script), mode, str(git_dir), *map(str, arguments)]
+    started = time.perf_counter()
     done = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
+    seconds = time.perf_counter() - started
     if done.returncode != 0:
         raise SystemExit(f"{mode} failed:\n{done.stderr[-2000:]}")
     result: Run = json.loads(done.stdout)
-    return result
+    # Working out the digest is not part of the scan.
+    return result | {"seconds": seconds - result.pop("untimed", 0.0)}
 
 
 @contextmanager

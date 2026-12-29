@@ -36,7 +36,8 @@ from migrascope.schema.registry import Replayed
 from migrascope.schema.state import Column, Database, Field, Model, ProjectState, Table
 
 # Changes whenever the layout of the saved file does.
-_FORMAT = 1
+_FORMAT = 2
+_CHECKSUM = hashlib.sha256().digest_size
 
 
 # Schemas to remember. Comparing two commits needs one for each.
@@ -101,11 +102,21 @@ class ScanCache:
 
     @classmethod
     def load(cls, path: Path) -> ScanCache:
-        """The cache saved at ``path``, or an empty one if it is missing or damaged."""
+        """The cache saved at ``path``, or an empty one if it cannot be read."""
+        try:
+            return cls.from_bytes(path.read_bytes())
+        except OSError:
+            return cls()
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> ScanCache:
+        """The cache in ``data``, or an empty one if it is damaged or from another version."""
         cache = cls()
         try:
-            saved = _unpack(path.read_bytes())
-            layout, analyzer, facts, entries, schemas = saved
+            content = data[_CHECKSUM:]
+            if hashlib.sha256(content).digest() != data[:_CHECKSUM]:
+                return cache
+            layout, analyzer, facts, entries, schemas = _unpack(content)
             if (layout, analyzer) != (_FORMAT, cache.analyzer):
                 return cache
             cache.facts = [((name, key), digest) for name, key, digest in facts]
@@ -122,6 +133,18 @@ class ScanCache:
         """Replace the file in one step, so that a run that is cut short leaves the old one."""
         if not self._changed and path.is_file():
             return
+        data = self.to_bytes()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(dir=path.parent, prefix=path.name)
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write(data)
+            os.replace(name, path)
+        except BaseException:
+            Path(name).unlink(missing_ok=True)
+            raise
+
+    def to_bytes(self) -> bytes:
         everything = [(name, entry) for name, found in self.entries.items() for entry in found]
         used = set().union(*(entry.facts for _, entry in everything))
         if len(used) < len(self.facts) * 0.8:
@@ -134,16 +157,9 @@ class ScanCache:
         facts = [(name, key, digest) for (name, key), digest in self.facts]
         entries = [(name, entry.facts, entry.packed) for name, entry in everything]
         schemas = list(self._schemas.items())
-        data = pickle.dumps((_FORMAT, self.analyzer, facts, entries, schemas), protocol=5)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        handle, name = tempfile.mkstemp(dir=path.parent, prefix=path.name)
-        try:
-            with os.fdopen(handle, "wb") as file:
-                file.write(data)
-            os.replace(name, path)
-        except BaseException:
-            Path(name).unlink(missing_ok=True)
-            raise
+        content = pickle.dumps((_FORMAT, self.analyzer, facts, entries, schemas), protocol=5)
+        # Results are unpacked one by one later, too late to notice that something is wrong.
+        return hashlib.sha256(content).digest() + content
 
 
 # The few things every file may depend on: the user model, and classes that no longer exist.
@@ -231,7 +247,7 @@ class _Facts:
             module = self._project.module_name(str(key))
             return hashlib.sha256(source).hexdigest()[:32] + module
         if read == _GENERAL:
-            return _digest((self._index.user_model, dict(dict.items(self._index.removed))))
+            return _digest((self._index.user_model, self._index.removed_from()))
         if name in self._names:
             names = self._names[name]
             return _digest(sorted(names)) if key == WHOLE else str(set.__contains__(names, key))
@@ -276,7 +292,8 @@ def _field(item: ModelField) -> tuple[object, ...]:
 
 
 def _table(table: Table) -> object:
-    return table.complete, sorted((name, repr(column)) for name, column in table.columns.items())
+    # In order, because SELECT * hands its columns on by position.
+    return table.complete, list(table.columns.items())
 
 
 def _digest(value: object) -> str:

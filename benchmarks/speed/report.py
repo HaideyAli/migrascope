@@ -18,14 +18,15 @@ def render(records: list[dict[str, Any]]) -> str:
         "# Speed",
         "",
         "Written by `python -m benchmarks.speed`. Every run is a separate process, and the time "
-        "covers everything after Python has started: reading the commit from Git, replaying the "
+        "covers all of it: starting Python, reading the commit from Git, replaying the "
         "migrations, scanning, and loading and saving the cache. Variants take turns.",
         "",
         "## Whole-project scan",
         "",
         "Consecutive commits are replayed. **Reused** starts from the results the commit before "
         "left behind. **Full** starts from nothing. Both found exactly the same on every commit "
-        "that was scanned in full.",
+        "that was scanned in full. Every reused scan was repeated, and every full scan is of "
+        "another commit. The numbers of runs are under Setup.",
         "",
         "| Project | Full: median | p95 | Reused: median | p95 | Lower median | Files scanned "
         "again (median) | Peak memory, full / reused |",
@@ -45,8 +46,9 @@ def render(records: list[dict[str, Any]]) -> str:
         "",
         "## Before and after, and what the cache costs",
         "",
-        "**First version** is the analyzer before this work. **Building the cache** is a full scan "
-        "that also saves its results. **Two and four processes** divide a full scan. That is not "
+        "**First version** is the analyzer before this work, which found the same. **Building the "
+        "cache** is a full scan that also saves its results. **Two and four "
+        "processes** divide a full scan. That is not "
         "part of the analyzer: every process needs a project of its own in memory, and only a "
         "scan that starts from nothing gets faster.",
         "",

@@ -13,6 +13,12 @@ from migrascope.scanners.cache import ScanCache
 from migrascope.scanners.scan import ProjectScan, scan_project
 from migrascope.schema.registry import Registry
 
+NESTED = """from django.db import migrations, models
+class Migration(migrations.Migration):
+    dependencies = []
+    operations = [migrations.CreateModel('Part', fields=[
+        ('id', models.AutoField(primary_key=True)), ('size', models.IntegerField())])]
+"""
 INITIAL = """from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = []
@@ -104,6 +110,23 @@ admin.site.register(Purchase, OrderAdmin)
     "shop/report.sql": "SELECT total, email FROM shop_order, shop_customer;\n",
     "shop/migrations/__init__.py": "",
     "shop/migrations/0001_initial.py": INITIAL,
+    # An app inside another one, which names itself in apps.py.
+    "shop/parts/__init__.py": "",
+    "shop/parts/apps.py": "from django.apps import AppConfig\n"
+    "class Config(AppConfig):\n    name = 'shop.parts'\n    label = 'parts'\n",
+    "shop/parts/models.py": """from shop.canvas import Canvas as Base
+from django.db import models
+
+class Part(Base):
+    size = models.IntegerField()
+""",
+    "shop/canvas.py": "from django.db import models\n"
+    "class Canvas(models.Model):\n    class Meta:\n        abstract = True\n",
+    "shop/parts/use.py": "from shop.parts.models import Part\nPart.objects.filter(size=1)\n",
+    "shop/parts/migrations/__init__.py": "",
+    "shop/parts/migrations/0001_initial.py": NESTED,
+    "shop/all.sql": "SELECT p FROM (SELECT * FROM shop_order JOIN shop_customer ON true)"
+    " AS t (p, q, r, s, u, v, w);\n",
     "tests/conftest.py": """import pytest
 from shop.models import Order
 
@@ -114,6 +137,7 @@ def paid():
     "tests/test_shop.py": "def test_paid(paid):\n    assert paid.total and paid.customer.email\n",
 }
 CHANGES = [
+    "DeleteModel('Part')",
     "RenameField('customer', 'email', 'contact')",
     "RemoveField('order', 'total')",
     "DeleteModel('Order')",
@@ -135,7 +159,9 @@ def encode(files: dict[str, str]) -> Files:
 
 @st.composite
 def edits(draw: st.DrawFn) -> list[tuple[str, int, int, str]]:
-    kinds = st.sampled_from(["line", "word", "delete", "move", "copy", "restore", "migrate"])
+    kinds = st.sampled_from(
+        ["line", "word", "delete", "move", "copy", "restore", "migrate", "swap"]
+    )
     number = st.integers(0, 30)
     return draw(st.lists(st.tuples(kinds, number, number, st.sampled_from(WORDS)), max_size=6))
 
@@ -162,7 +188,13 @@ def apply(files: Files, edit: tuple[str, int, int, str]) -> None:
             files[original] = PROJECT[original].encode()
         case "migrate":
             change = CHANGE.format(CHANGES[second % len(CHANGES)])
-            files["shop/migrations/0002_change.py"] = change.encode()
+            folder = "shop/parts" if "Part" in change else "shop"
+            change = change.replace("'shop', '0001", f"'{folder.rpartition('/')[2]}', '0001")
+            files[f"{folder}/migrations/0002_change.py"] = change.encode()
+        case "swap" if len(lines) > 1:
+            here = second % (len(lines) - 1)
+            lines[here : here + 2] = reversed(lines[here : here + 2])
+            files[path] = b"\n".join(lines)
 
 
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.too_slow])
@@ -296,6 +328,39 @@ def test_a_lookup_is_recorded(source: str, other: str, before: str, after: str):
     assert found(first) != found(second)
 
 
+def test_the_order_of_columns_matters():
+    files = encode(PROJECT)
+    cache = ScanCache()
+    first = scan(files, cache)
+    path = "shop/migrations/0001_initial.py"
+    key = b"            ('id', models.AutoField(primary_key=True)),\n"
+    total = b"            ('total', models.IntegerField()),\n"
+    assert total in files[path]
+    files[path] = files[path].replace(total, b"").replace(key, total + key)
+    assert scan(files, cache) == scan(files) != first
+
+
+@pytest.mark.parametrize("lost", ["shop/parts/apps.py", "shop/parts/migrations/__init__.py"])
+def test_where_an_app_begins_decides_what_a_removed_model_was_called(lost: str):
+    base = {path: source for path, source in PROJECT.items() if path != "shop/parts/apps.py"}
+    if lost.endswith("apps.py"):
+        base[lost] = PROJECT[lost]
+    base["shop/parts/models.py"] += "    class Meta:\n        app_label = 'shop'\n"
+    del base["shop/parts/migrations/0001_initial.py"]
+    created = "migrations.CreateModel('Part', fields=[('size', models.IntegerField())]),"
+    first = "shop/migrations/0001_initial.py"
+    base[first] = base[first].replace("operations = [", f"operations = [{created}")
+    base["shop/parts/again.py"] = base["shop/parts/use.py"]
+    head = base | {"shop/parts/models.py": ""}
+    head["shop/migrations/0002_change.py"] = CHANGE.format("DeleteModel('Part')")
+    later = {path: source for path, source in head.items() if path != lost}
+    cache = ScanCache()
+    compare(encode(base), encode(head), Config(), cache)
+    fresh = compare(encode(base), encode(later), Config())
+    assert compare(encode(base), encode(later), Config(), cache) == fresh
+    assert fresh.verdict == "breaking"
+
+
 def test_a_new_module_can_give_meaning_to_an_import():
     files = encode(PROJECT)
     api = files.pop("shop/api.py")
@@ -366,6 +431,18 @@ def test_a_damaged_or_hostile_cache_is_ignored(
     assert not cache.entries
     assert not capsys.readouterr().out
     assert scan(encode(PROJECT), cache) == scan(encode(PROJECT))
+
+
+def test_every_damaged_byte_is_noticed(tmp_path: Path):
+    path = tmp_path / "x.cache"
+    cache = ScanCache()
+    scan(encode(PROJECT), cache)
+    cache.save(path)
+    content = path.read_bytes()
+    for position in range(0, len(content), len(content) // 40):
+        damaged = bytearray(content)
+        damaged[position] ^= 4
+        assert not ScanCache.from_bytes(bytes(damaged)).entries
 
 
 def test_results_of_another_version_are_not_used(tmp_path: Path):

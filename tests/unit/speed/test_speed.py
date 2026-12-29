@@ -21,6 +21,9 @@ def test_a_run_that_finds_something_else_stops_the_benchmark():
     compare_digests(same[1:], ["a"], [])
     with pytest.raises(SystemExit, match="different things"):
         compare_digests([*same, {"kind": "reused", "commit": "a", "digest": "2"}], ["a"], [])
+    start = [{"kind": k, "commit": "0", "digest": k} for k in ("first", "cold")]
+    with pytest.raises(SystemExit, match="first version"):
+        compare_digests([*same, *start], ["a"], ["a"])
     with pytest.raises(SystemExit, match="missing"):
         compare_digests(same[1:], ["a"], ["a"])
 

@@ -288,7 +288,8 @@ class _Resolver:
     def _natural_join(self, join: exp.Join, scope: _Scope) -> None:
         *left, right = scope.sources.values()
         for source in left:
-            for name in set(source.columns or ()) & set(right.columns or ()):
+            shared = right.columns or ()
+            for name in [column for column in source.columns or () if column in shared]:
                 for table in (source.table, right.table):
                     if table is not None:
                         self._refer(join, table, name, Access.READ, "shared by a natural join")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 import time
 from collections.abc import Mapping
@@ -20,8 +21,11 @@ from migrascope.schema.registry import Registry
 
 def main() -> None:
     mode, git_dir, commit, *rest = sys.argv[1:]
-    started = time.perf_counter()
     result: dict[str, Any] = {}
+    if mode == "parallel":
+        parallel(Path(git_dir), commit, int(rest[0]))
+        print(json.dumps(result))
+        return
     files = read_commit(Path(git_dir), commit)
     if mode == "first":
         # The version before this work has no cache to pass.
@@ -29,11 +33,8 @@ def main() -> None:
         result |= timed_digest(scan)
     elif mode == "scan":
         result |= scan_commit(files, Path(rest[0]) if rest else None)
-    elif mode == "parallel":
-        parallel(Path(git_dir), commit, int(rest[0]))
     elif mode == "check":
         result |= check(files, read_commit(Path(git_dir), rest[0]), rest[1:])
-    result["seconds"] = time.perf_counter() - started - result.pop("untimed", 0.0)
     result["peak_mb"] = peak_memory()
     if mode == "size":
         code = [source for path, source in files.items() if is_application_code(path)]
@@ -93,7 +94,11 @@ def digest(scan: ProjectScan) -> str:
     found = hashlib.sha256()
     for part in (scan.references, scan.unresolved, scan.uses):
         for item in part:
-            found.update(repr(item).encode("utf-8", "surrogatepass"))
+            # The first version repeats SQLGlot's choice of one of several missing keywords.
+            text = re.sub(
+                r"Required keyword: '\w+' missing", "Required keyword missing", repr(item)
+            )
+            found.update(text.encode("utf-8", "surrogatepass"))
     return found.hexdigest()[:16]
 
 
