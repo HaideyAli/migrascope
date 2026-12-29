@@ -7,11 +7,14 @@ not run.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 import traceback
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from migrascope.analysis.engine import Report, check_migration, compare
@@ -20,6 +23,7 @@ from migrascope.core.git import GitError, merge_base, read_commit, read_director
 from migrascope.migrations.django import parse_django
 from migrascope.migrations.sql import parse_sql
 from migrascope.reports.render import to_annotations, to_json, to_markdown, to_text
+from migrascope.scanners.cache import ScanCache
 from migrascope.scanners.scan import ProjectScan, is_application_code, is_installed, scan_project
 from migrascope.schema.registry import Registry
 
@@ -57,6 +61,13 @@ def _parser() -> argparse.ArgumentParser:
     project = argparse.ArgumentParser(add_help=False)
     project.add_argument(
         "--project", type=Path, default=Path(), help="project directory (default: this one)"
+    )
+    # Not kept inside the project, where a pull request could supply one with false results.
+    project.add_argument(
+        "--cache", type=Path, metavar="DIR", help="keep results here (default: a user folder)"
+    )
+    project.add_argument(
+        "--no-cache", action="store_true", help="scan everything again, and keep nothing"
     )
     output = argparse.ArgumentParser(add_help=False)
     output.add_argument("--format", choices=["text", "markdown", "json"], default="text")
@@ -114,7 +125,7 @@ def _init(options: argparse.Namespace) -> int:
 
 def _index(options: argparse.Namespace) -> int:
     files, _ = _working_tree(options.project)
-    registry, scan = _full_scan(files)
+    registry, scan = _full_scan(files, options)
     code = sum(is_application_code(path) for path in files)
     tables = registry.snapshot().database.tables
     print(f"{len(registry.versions)} migrations, {len(tables)} tables, {code} source files")
@@ -149,7 +160,9 @@ def _analyze(options: argparse.Namespace) -> int:
     if is_installed(name):
         raise UsageError(f"{migration} belongs to an installed package, which is not analyzed")
     files[name] = source
-    return _report(check_migration(files, name, config), files, config, options)
+    with _cache(options) as cache:
+        report = check_migration(files, name, config, cache)
+    return _report(report, files, config, options)
 
 
 def _diff(options: argparse.Namespace) -> int:
@@ -159,7 +172,9 @@ def _diff(options: argparse.Namespace) -> int:
     # Work that landed on the base branch since then is not part of this change.
     base = merge_base(repo, resolve(repo, options.base), head)
     files = read_commit(repo, head)
-    return _report(compare(read_commit(repo, base), files, config), files, config, options)
+    with _cache(options) as cache:
+        report = compare(read_commit(repo, base), files, config, cache)
+    return _report(report, files, config, options)
 
 
 def _report(
@@ -185,7 +200,7 @@ def _report(
 
 def _explain(options: argparse.Namespace) -> int:
     files, _ = _working_tree(options.project)
-    _, scan = _full_scan(files)
+    _, scan = _full_scan(files, options)
     wanted = options.name.lower()
     found = []
     for reference in scan.references:
@@ -235,6 +250,32 @@ def _working_tree(project: Path) -> tuple[dict[str, bytes], Config]:
     return read_directory(root), load_config(root)
 
 
-def _full_scan(files: Mapping[str, bytes]) -> tuple[Registry, ProjectScan]:
-    registry = Registry(files)
-    return registry, scan_project(files, registry.snapshot().database)
+def _full_scan(
+    files: Mapping[str, bytes], options: argparse.Namespace
+) -> tuple[Registry, ProjectScan]:
+    with _cache(options) as cache:
+        registry = Registry(files, cache)
+        return registry, scan_project(files, registry.snapshot().database, cache=cache)
+
+
+@contextmanager
+def _cache(options: argparse.Namespace) -> Iterator[ScanCache | None]:
+    """Results of the last run on this project, updated afterwards."""
+    if options.no_cache:
+        yield None
+        return
+    project = str(options.project.resolve())
+    name = hashlib.sha256(project.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    path = (options.cache or _user_cache()) / f"{name}.cache"
+    cache = ScanCache.load(path)
+    yield cache
+    try:
+        cache.save(path)
+    except OSError as error:
+        # The results are complete either way.
+        print(f"migrascope: cannot save {path}: {error.strerror}", file=sys.stderr)
+
+
+def _user_cache() -> Path:
+    folder = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_CACHE_HOME")
+    return (Path(folder) if folder else Path.home() / ".cache") / "migrascope"

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from pathlib import PurePath
 
 from tree_sitter import Node
@@ -661,7 +660,10 @@ class _Reader:
             # Later operations in this half build on earlier ones, but the models themselves
             # only change in the other half.
             kept, tracking = self.models, self.database_half
-            self.models, self.database_half = copy.deepcopy(kept), True
+            self.models, self.database_half = (
+                {key: model.copy() for key, model in kept.items()},
+                True,
+            )
             self.read_operations(database, Scope.DATABASE)
             self.models, self.database_half = kept, tracking
         if scope is not Scope.DATABASE:

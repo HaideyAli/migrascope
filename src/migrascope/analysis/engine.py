@@ -38,6 +38,7 @@ from migrascope.core.types import (
     Unresolved,
 )
 from migrascope.graph.graph import DependencyGraph
+from migrascope.scanners.cache import ScanCache
 from migrascope.scanners.python.models import ModelField, ModelIndex, ModelInfo
 from migrascope.scanners.python.project import Symbol
 from migrascope.scanners.scan import (
@@ -126,14 +127,19 @@ class Report:
         return self.verdict in failing.get(config.fail_on, ())
 
 
-def compare(base: Mapping[str, bytes], head: Mapping[str, bytes], config: Config) -> Report:
+def compare(
+    base: Mapping[str, bytes],
+    head: Mapping[str, bytes],
+    config: Config,
+    cache: ScanCache | None = None,
+) -> Report:
     """Analyze the migrations that ``head`` adds to ``base``."""
     installed = [path for path in head if is_installed(path)]
     base, head = _own(base), _own(head)
-    old, new = Registry(base), Registry(head)
+    old, new = Registry(base, cache), Registry(head, cache)
     known = set(old.versions)
     added = [path for path in new.versions if path not in known]
-    report = _Analysis(base, head, old.snapshot(), added, new, config).run()
+    report = _Analysis(base, head, old.snapshot(), added, new, config, cache=cache).run()
     unread = [
         (path, "an existing migration was edited, and its changes were not analyzed")
         for path in new.versions
@@ -159,17 +165,19 @@ def compare(base: Mapping[str, bytes], head: Mapping[str, bytes], config: Config
     return _mention_installed(report, installed)
 
 
-def check_migration(files: Mapping[str, bytes], path: str, config: Config) -> Report:
+def check_migration(
+    files: Mapping[str, bytes], path: str, config: Config, cache: ScanCache | None = None
+) -> Report:
     """Analyze one migration against the code next to it."""
     installed = [name for name in files if is_installed(name)]
     files = _own(files)
-    registry = Registry(files)
+    registry = Registry(files, cache)
     if path in registry.versions:
         position = registry.versions.index(path)
         before = registry.snapshot(registry.versions[position - 1]) if position else ProjectState()
     else:
         before = registry.snapshot()
-    report = _Analysis(None, files, before, [path], registry, config).run()
+    report = _Analysis(None, files, before, [path], registry, config, cache=cache).run()
     return _mention_installed(report, installed)
 
 
@@ -216,8 +224,10 @@ class _Analysis:
         registry: Registry,
         config: Config,
         features: Features = ALL_FEATURES,
+        cache: ScanCache | None = None,
     ) -> None:
         self.features = features
+        self.cache = cache
         self.base = base
         self.head = head
         self.before = before
@@ -225,7 +235,7 @@ class _Analysis:
         self.config = config
         self.report = Report(migrations=added)
         self.graph: DependencyGraph[Node] = DependencyGraph()
-        after = copy.deepcopy(before)
+        after = before.copy()
         parsed: list[tuple[ParsedMigration, str | None]] = []
         for path in added:
             migration = registry.parse(head[path], path, after)
@@ -238,8 +248,11 @@ class _Analysis:
     def run(self) -> Report:
         if not self.targets:
             return self.report
-        old = ProjectScanner(self.base, self.before.database) if self.base is not None else None
-        new = ProjectScanner(self.head, self._database_with_removed_names(), self.features)
+        old = None
+        if self.base is not None:
+            old = ProjectScanner(self.base, self.before.database, cache=self.cache)
+        database = self._database_with_removed_names()
+        new = ProjectScanner(self.head, database, self.features, self.cache)
         self._keep_removed_names(new.index, old.index if old is not None else None)
 
         pattern = self._names(new.index, old.index if old is not None else None)
@@ -287,17 +300,19 @@ class _Analysis:
     # Putting removed names back
 
     def _database_with_removed_names(self) -> Database:
-        database = copy.deepcopy(self.after.database)
+        database = self.after.database.copy()
         for target in self.targets:
             for name in target.join_tables:
-                database.tables[name] = copy.deepcopy(self.before.database.tables[name])
+                database.tables[name] = self.before.database.tables[name].copy()
             if not target.removes_a_name or not target.tables:
                 continue
             original = self.before.database.tables.get(target.tables[0])
             if not target.is_column:
                 for name in target.tables:
                     if name not in database.tables:
-                        database.tables[name] = copy.deepcopy(original) or Table(complete=False)
+                        database.tables[name] = (
+                            original.copy() if original else Table(complete=False)
+                        )
             elif target.column is not None:
                 known = original.columns.get(target.column) if original is not None else None
                 for name in target.tables:

@@ -10,6 +10,7 @@ from tree_sitter import Node
 
 from migrascope.core.features import ALL_FEATURES, Features
 from migrascope.migrations.python_source import Constants, children, parse_python, text
+from migrascope.scanners.watch import Recorder, Watched
 
 
 # Compared by identity, so symbols that point here can be dictionary keys.
@@ -66,34 +67,46 @@ class Symbol:
 
 class Project:
     def __init__(self, files: Mapping[str, bytes], features: Features = ALL_FEATURES) -> None:
-        self.files = files
+        self.recorder = Recorder()
+        self.files: Mapping[str, bytes] = Watched("file", self.recorder, files)
         self.features = features
         self._packages = {
-            str(PurePosixPath(path).parent) for path in files if path.endswith("/__init__.py")
+            path.removesuffix("/__init__.py") for path in files if path.endswith("/__init__.py")
         }
-        self._paths: dict[str, str] = {}
+        # The part of a module's name that comes from its directory.
+        self._prefixes: dict[str, str] = {}
+        paths: dict[str, str] = {}
         for path in sorted(files):
             if path.endswith(".py"):
-                self._paths.setdefault(self.module_name(path), path)
+                paths.setdefault(self.module_name(path), path)
+        self.paths = Watched("module", self.recorder, paths)
         self._modules: dict[str, Module] = {}
+        # Modules that forget() leaves alone.
+        self._kept: set[str] = set()
+        # Size of the source behind the other ones. Their syntax trees take fifty times as much.
+        self.loaded = 0
         self._class_members: dict[tuple[str, int], dict[str, Node]] = {}
 
     def module_name(self, path: str) -> str:
         """Dotted name as code would import it: from the outermost package directory down."""
-        parts = PurePosixPath(path)
-        top = parts.parent
-        if str(top) in self._packages:
-            while str(top.parent) in self._packages:
-                top = top.parent
-            relative = parts.relative_to(top.parent)
-        else:
-            relative = parts
-        names = list(relative.with_suffix("").parts)
-        if names[-1] == "__init__":
-            names.pop()
-        return ".".join(names)
+        folder, _, file = path.rpartition("/")
+        if folder not in self._prefixes:
+            outside = ""
+            if folder in self._packages:
+                outside = folder.rpartition("/")[0]
+                while outside in self._packages:
+                    outside = outside.rpartition("/")[0]
+            inside = folder.removeprefix(outside).strip("/")
+            self._prefixes[folder] = inside.replace("/", ".")
+        prefix, name = self._prefixes[folder], PurePosixPath(file).stem
+        return prefix if name == "__init__" else f"{prefix}.{name}" if prefix else name
+
+    def read(self, module: Module) -> None:
+        """Record that a result depends on this file, for code that already has its module."""
+        self.recorder.note("file", module.path)
 
     def module(self, path: str) -> Module:
+        self.recorder.note("file", path)
         if path not in self._modules:
             root = parse_python(self.files[path])
             module = Module(
@@ -101,13 +114,27 @@ class Project:
             )
             _bind(module, root)
             self._modules[path] = module
+            self.loaded += len(self.files[path])
         return self._modules[path]
 
+    def keep_loaded(self) -> None:
+        """Hold on to the modules read so far, because other objects refer to them."""
+        self._kept = set(self._modules)
+        self.loaded = 0
+
+    def forget(self) -> None:
+        """Free the other modules. One that is needed again is parsed again."""
+        self._modules = {path: self._modules[path] for path in self._kept}
+        self._class_members = {
+            key: members for key, members in self._class_members.items() if key[0] in self._kept
+        }
+        self.loaded = 0
+
     def path_of(self, name: str) -> str | None:
-        return self._paths.get(name)
+        return self.paths.get(name)
 
     def module_named(self, name: str) -> Module | None:
-        path = self._paths.get(name)
+        path = self.paths.get(name)
         return self.module(path) if path is not None else None
 
     def resolve(self, module: Module, name: str) -> Symbol | None:
@@ -134,19 +161,21 @@ class Project:
 
     def members(self, symbol: Symbol) -> dict[str, Node]:
         """``class_members`` of a project class, read once."""
-        assert symbol.node is not None
+        assert symbol.node is not None and symbol.module is not None
+        self.read(symbol.module)
         if symbol.key not in self._class_members:
             self._class_members[symbol.key] = class_members(symbol.node)
         return self._class_members[symbol.key]
 
     def _submodule(self, module: Module, name: str) -> Symbol | None:
         dotted = f"{module.name}.{name}"
-        return Symbol(dotted) if dotted in self._paths else None
+        return Symbol(dotted) if dotted in self.paths else None
 
     def _member(self, module: Module, name: str, seen: set[tuple[str, str]]) -> Symbol | None:
         if (module.path, name) in seen:
             return None
         seen.add((module.path, name))
+        self.read(module)
         node = module.definitions.get(name)
         if node is not None:
             return Symbol(f"{module.name}.{name}", module, node)
@@ -161,7 +190,7 @@ class Project:
         return None
 
     def _absolute(self, dotted: str, seen: set[tuple[str, str]]) -> Symbol:
-        if dotted in self._paths or not self.features.imports:
+        if dotted in self.paths or not self.features.imports:
             return Symbol(dotted)
         parent, _, name = dotted.rpartition(".")
         module = self.module_named(parent) if parent else None

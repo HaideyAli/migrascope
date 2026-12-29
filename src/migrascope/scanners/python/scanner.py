@@ -70,6 +70,7 @@ from migrascope.scanners.python.types import (
     union,
 )
 from migrascope.scanners.sql import scan_sql
+from migrascope.scanners.watch import Reads, Watched
 from migrascope.schema.state import Database
 
 _RETURNS_QUERY = {
@@ -210,7 +211,8 @@ class FileScan:
     uses: list[Use] = field(default_factory=list)
 
 
-@dataclass(frozen=True, slots=True)
+# Compared by identity: comparing results would take longer than working them out.
+@dataclass(frozen=True, slots=True, eq=False)
 class _Answer:
     result: Types
     # How many levels deeper the search went.
@@ -219,6 +221,8 @@ class _Answer:
     cuts: frozenset[object]
     # For an answer that ran into recursion: every question it went through.
     through: frozenset[object]
+    # What it was based on, when that is being recorded.
+    reads: Reads | None
 
 
 @dataclass(slots=True)
@@ -240,21 +244,35 @@ class PythonScanner:
         self._partial: dict[tuple[object, int], _Answer] = {}
         self._running: set[object] = set()
         self._frames: list[_Frame] = []
-        self._fixtures: dict[str, list[str]] | None = None
+        self.recorder = project.recorder
+        fixtures: dict[str, list[str]] = {}
+        for path, source in sorted(project.files.items()):
+            if path.endswith(".py") and b"fixture" in source:
+                for found in _FIXTURE.finditer(source):
+                    fixtures.setdefault(found[1].decode(), []).append(path)
+        self.fixtures = Watched("fixture", self.recorder, fixtures)
         # Files whose fixtures a test in this folder can use, nearest first.
         self._conftests: dict[str, list[str]] = {}
         # Whether a fixture yields its value, by file and name.
         self._yields: dict[tuple[str, str], bool] = {}
-        self._admin: dict[str, dict[str, Types]] = {}
-        self._snake: dict[str, set[ModelKey]] = {}
+        self._admin: dict[str, tuple[dict[str, Types], Reads | None]] = {}
+        snake: dict[str, set[ModelKey]] = {}
         for model in index.models.values():
             if not model.abstract:
-                self._snake.setdefault(snake_case(model.name), set()).add(model.key)
+                snake.setdefault(snake_case(model.name), set()).add(model.key)
+        self.hints = Watched("hint", self.recorder, snake)
 
     def scan(self, path: str) -> FileScan:
         visitor = _Visitor(self, self.project.module(path))
         visitor.block(visitor.module.root)
         return visitor.result()
+
+    def forget(self) -> None:
+        """Free what was learned from other files, which only saves time."""
+        self._answers.clear()
+        self._partial.clear()
+        self._admin.clear()
+        self.project.forget()
 
     # Answers that need code elsewhere, worked out silently and remembered.
 
@@ -266,7 +284,7 @@ class PythonScanner:
         if name in ("user", "requestor", "request_user") and self.index.user_model is not None:
             return (Instance(self.index.user_model, Certainty.GUESS),)
         for candidate, plural in ((name, False), *((s, True) for s in _singular(name))):
-            found = self._snake.get(candidate, set())
+            found = self.hints.get(candidate, set())
             if len(found) == 1:
                 guess = Instance(next(iter(found)), Certainty.GUESS)
                 return (Many((guess,)),) if plural else (guess,)
@@ -291,6 +309,7 @@ class PythonScanner:
             and self._running.isdisjoint(known.through)
         ):
             self._note(depth + known.height, known.cuts, known.through)
+            self.recorder.reuse(known.reads)
             return known.result
         if key in self._running:
             self._note(depth, {key}, {key})
@@ -302,7 +321,7 @@ class PythonScanner:
         self._frames.append(frame)
         self._running.add(key)
         try:
-            result = compute()
+            result, reads = self._recorded(compute)
         finally:
             self._running.discard(key)
             self._frames.pop()
@@ -310,7 +329,7 @@ class PythonScanner:
         if frame.through:
             frame.through.add(key)
         answer = _Answer(
-            result, frame.deepest - depth, frozenset(frame.cuts), frozenset(frame.through)
+            result, frame.deepest - depth, frozenset(frame.cuts), frozenset(frame.through), reads
         )
         if frame.cuts or frame.deepest > _DEPTH:
             # Only valid at this depth, inside the current question.
@@ -321,6 +340,18 @@ class PythonScanner:
         if not self._running:
             self._partial.clear()
         return result
+
+    def _recorded[T](self, compute: Callable[[], T]) -> tuple[T, Reads | None]:
+        """Do some work whose result is kept, along with what it was based on."""
+        outer = self.recorder.current
+        if outer is None:
+            return compute(), None
+        reads = self.recorder.current = Reads()
+        try:
+            return compute(), reads
+        finally:
+            self.recorder.current = outer
+            outer.answers.add(reads)
 
     def _note(self, deepest: int, cuts: Iterable[object], through: Iterable[object]) -> None:
         if self._frames:
@@ -347,13 +378,7 @@ class PythonScanner:
 
     def fixture(self, name: str, module: Module, depth: int) -> Types:
         """What pytest passes to a test argument called ``name``."""
-        if self._fixtures is None:
-            self._fixtures = {}
-            for path, source in sorted(self.project.files.items()):
-                if path.endswith(".py") and b"fixture" in source:
-                    for found in _FIXTURE.finditer(source):
-                        self._fixtures.setdefault(found[1].decode(), []).append(path)
-        paths = self._fixtures.get(name)
+        paths = self.fixtures.get(name)
         if not paths:
             return UNKNOWN
         folder = module.path.rpartition("/")[0]
@@ -406,18 +431,23 @@ class PythonScanner:
     def registered(self, module: Module) -> dict[str, Types]:
         """Admin classes registered with ``admin.site.register(Model, Admin)``."""
         if module.path not in self._admin:
-            found: dict[str, Types] = {}
-            if b".register(" in self.project.files[module.path]:
-                visitor = _Visitor(self, module, silent=True)
-                for node in walk(module.root):
-                    if node.type != "call" or not text(node).startswith("admin.site.register("):
-                        continue
-                    args = arguments(node)
-                    admin = args.get(1, "admin_class")
-                    if args.positional and admin is not None:
-                        found[text(admin)] = visitor.visit(args.positional[0])
-            self._admin[module.path] = found
-        return self._admin[module.path]
+            self._admin[module.path] = self._recorded(lambda: self._find_registered(module))
+        found, reads = self._admin[module.path]
+        self.recorder.reuse(reads)
+        return found
+
+    def _find_registered(self, module: Module) -> dict[str, Types]:
+        found: dict[str, Types] = {}
+        if b".register(" in self.project.files[module.path]:
+            visitor = _Visitor(self, module, silent=True)
+            for node in walk(module.root):
+                if node.type != "call" or not text(node).startswith("admin.site.register("):
+                    continue
+                args = arguments(node)
+                admin = args.get(1, "admin_class")
+                if args.positional and admin is not None:
+                    found[text(admin)] = visitor.visit(args.positional[0])
+        return found
 
 
 @dataclass(slots=True)
@@ -445,6 +475,7 @@ class _Visitor:
         self.project = scanner.project
         self.index = scanner.index
         self.module = module
+        self.project.read(module)
         self.silent = silent
         self.depth = depth
         self.scopes: list[dict[str, Types]] = [{}]
@@ -1208,9 +1239,7 @@ class _Visitor:
         """A method the project adds to this model's manager or queryset."""
         if name in _RETURNS_QUERY | _RETURNS_INSTANCE | _RETURNS_PAIR | _RETURNS_NOTHING_USEFUL:
             return None
-        for key, used_by in self.index.query_classes.items():
-            if owner.model not in used_by:
-                continue
+        for key in self.index.query_classes_of.get(owner.model, ()):
             module = self.project.module(key[0])
             for class_name, node in module.definitions.items():
                 if node.start_byte == key[1] and node.type == "class_definition":
@@ -1300,7 +1329,7 @@ class _Visitor:
                 self._unknown_field(place, part, access, f"{name}() with a field's name")
 
     def _is_field(self, name: str) -> bool:
-        return any(name in model.fields for model in self.index.models.values())
+        return name in self.index.declared_names
 
     def _subscript(self, node: Node) -> Types:
         owners = self.visit(node.child_by_field_name("value"))

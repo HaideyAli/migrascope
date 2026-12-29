@@ -23,12 +23,15 @@ from migrascope.scanners.python.project import (
     base_nodes,
     class_members,
 )
+from migrascope.scanners.watch import Watched, WatchedNames
 from migrascope.schema.registry import app_label
 
 type ModelKey = tuple[str, str]
 
-_CLASS = re.compile(rb"^[ \t]*class[ \t]+(\w+)[ \t]*\(([^)]*)\)", re.MULTILINE)
-_ALIAS = re.compile(rb"\b(\w+)[ \t]+as[ \t]+(\w+)")
+# Both start with fixed text, which is far faster to look for than a word or a line start.
+_CLASS = re.compile(rb"class[ \t]+(\w+)[ \t]*\(([^)]*)\)")
+_ALIAS = re.compile(rb"as[ \t]+(\w+)")
+_LAST_WORD = re.compile(rb"(\w+)[ \t]+$")
 _USER_MODEL = re.compile(rb"^[ \t]*AUTH_USER_MODEL\b[^=\n]*=", re.MULTILINE)
 _FIELD_CLASS = re.compile(r"\w*(?:Field|ForeignKey|ParentalKey)|TaggableManager")
 _DEFAULTS = {"default", "db_default", "auto_now", "auto_now_add", "auto_created"}
@@ -111,7 +114,13 @@ class ModelIndex:
         self.by_name: dict[str, list[ModelInfo]] = {}
         # Manager and queryset classes, and the models that use them.
         self.query_classes: dict[tuple[str, int], set[ModelKey]] = {}
+        # The same classes, by model.
+        self.query_classes_of: dict[ModelKey, list[tuple[str, int]]] = {}
+        # For an abstract model, every model with a table that inherits it.
+        self.concrete_of: dict[ModelKey, list[ModelKey]] = {}
+        # Every name an instance of some model has, and those that are fields as written.
         self.field_names: set[str] = set()
+        self.declared_names: set[str] = set()
         self.user_model: ModelKey | None = None
         # Classes that no longer exist, by name.
         self.removed: dict[str, list[ModelKey]] = {}
@@ -124,6 +133,7 @@ class ModelIndex:
             if PurePosixPath(p).parent.name == "migrations"
         }
         self._build()
+        self._watch()
 
     # Lookups
 
@@ -169,11 +179,7 @@ class ModelIndex:
             return []
         if not model.abstract:
             return [model]
-        return [
-            other
-            for other in self.models.values()
-            if not other.abstract and any(s.key == model.symbol.key for s in other.chain)
-        ]
+        return [self.models[other] for other in self.concrete_of.get(key, ())]
 
     def member(self, model: ModelInfo, name: str) -> Symbol | None:
         """A method, property or class attribute, searched along the inheritance chain."""
@@ -228,6 +234,7 @@ class ModelIndex:
         kept = replace(item, removed=True, target_model=target)
         model.fields[item.name] = kept
         self.field_names.add(item.name)
+        self.declared_names.add(item.name)
         if item.target is not None and not item.many_to_many:
             self.field_names.add(f"{item.name}_id")
         if target is not None and not model.abstract:
@@ -279,10 +286,32 @@ class ModelIndex:
         for model in self.models.values():
             for name, item in model.fields.items():
                 self.field_names.add(name)
+                self.declared_names.add(name)
                 if item.target is not None and not item.many_to_many:
                     self.field_names.add(f"{name}_id")
             self.field_names |= set(model.reverse)
             self._read_managers(model)
+        for used, models in self.query_classes.items():
+            for key in models:
+                self.query_classes_of.setdefault(key, []).append(used)
+        for model in self.models.values():
+            for symbol in model.chain if not model.abstract else ():
+                base = self.by_class.get(symbol.key)
+                if base is not None and base.abstract:
+                    self.concrete_of.setdefault(base.key, []).append(model.key)
+
+    def _watch(self) -> None:
+        """Record what is looked up from here on, now that everything is in place."""
+        recorder = self.project.recorder
+        self.models = Watched("model", recorder, self.models)
+        self.by_class = Watched("class", recorder, self.by_class)
+        self.by_table = Watched("model table", recorder, self.by_table)
+        self.by_name = Watched("model name", recorder, self.by_name)
+        self.query_classes = Watched("query class", recorder, self.query_classes)
+        self.query_classes_of = Watched("query classes", recorder, self.query_classes_of)
+        self.concrete_of = Watched("concrete models", recorder, self.concrete_of)
+        self.field_names = WatchedNames("field name", recorder, self.field_names)
+        self.declared_names = WatchedNames("declared name", recorder, self.declared_names)
 
     def _candidates(self) -> list[tuple[str, list[str]]]:
         """Classes whose base names could lead to a model, found without parsing every file."""
@@ -293,13 +322,16 @@ class ModelIndex:
             if not path.endswith(".py") or "/migrations/" in f"/{path}":
                 continue
             source = self.project.files[path]
-            if _USER_MODEL.search(source):
+            if b"AUTH_USER_MODEL" in source and _USER_MODEL.search(source):
                 self._read_user_model(path)
-            for name, listed in _CLASS.findall(source):
+            for name, listed in _classes(source):
                 found.setdefault(path, []).append(name)
                 bases.setdefault(name, set()).update(re.findall(rb"\w+", listed))
-            for original, alias in _ALIAS.findall(source):
-                aliases.setdefault(alias, set()).add(original)
+            for match in _ALIAS.finditer(source):
+                start = match.start()
+                word = _LAST_WORD.search(source, source.rfind(b"\n", 0, start) + 1, start)
+                if word is not None:
+                    aliases.setdefault(match[1], set()).add(word[1])
         children_of: dict[bytes, set[bytes]] = {}
         for name, listed_names in bases.items():
             for base in listed_names:
@@ -368,6 +400,8 @@ class ModelIndex:
             if current.key in seen:
                 continue
             seen.add(current.key)
+            if current.module is not None:
+                self.project.read(current.module)
             chain.append(current)
             pending += [base for base in self._bases(current) if base is not None]
         return chain, outside
@@ -578,6 +612,17 @@ class ModelIndex:
                 # class M(Manager.from_queryset(Q))
                 if base.type == "call" and current.module is not None:
                     self._read_manager(current.module, text(base), key)
+
+
+def _classes(source: bytes) -> Iterator[tuple[bytes, bytes]]:
+    """Names and bases of the classes in a file. The word can also turn up inside a sentence."""
+    match = _CLASS.search(source)
+    while match is not None:
+        start = match.start()
+        starts_line = not source[source.rfind(b"\n", 0, start) + 1 : start].strip(b" \t")
+        if starts_line:
+            yield match[1], match[2]
+        match = _CLASS.search(source, match.end() if starts_line else start + 1)
 
 
 def settings_order(path: str) -> tuple[bool, str]:

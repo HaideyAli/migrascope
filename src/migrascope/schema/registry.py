@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import copy
+import hashlib
 import heapq
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import NamedTuple, Protocol
 
 from migrascope.core.types import Location, ParsedMigration, Unresolved
 from migrascope.migrations.django import parse_django
@@ -103,6 +104,20 @@ class _Django:
     id: MigrationId
 
 
+class Replayed(NamedTuple):
+    versions: list[str]
+    problems: list[Unresolved]
+    replaced: set[MigrationId]
+    latest: ProjectState
+
+
+class History(Protocol):
+    """Remembers replayed migrations between runs, by a digest of their files."""
+
+    def get(self, digest: str) -> Replayed | None: ...
+    def put(self, digest: str, replayed: Replayed) -> None: ...
+
+
 class Registry:
     """Schema snapshots for every point in a project's migration history.
 
@@ -110,21 +125,39 @@ class Registry:
     are read.
     """
 
-    def __init__(self, files: Mapping[str, bytes]) -> None:
+    def __init__(self, files: Mapping[str, bytes], history: History | None = None) -> None:
         self._files = files
         self._labels: dict[str, str] = {}
         self.problems: list[Unresolved] = []
         # Migrations that a squashed one stands in for.
         self.replaced: set[MigrationId] = set()
-        self.versions: list[str] = [*self._sql_order(), *self._django_order()]
         self._latest: ProjectState | None = None
+        self._history = history
+        self._digest = self._read_digest() if history is not None else ""
+        known = history.get(self._digest) if history is not None else None
+        if known is not None:
+            self.versions, self.problems, self.replaced, self._latest = known
+        else:
+            self.versions = [*self._sql_order(), *self._django_order()]
+
+    def _read_digest(self) -> str:
+        """Identifies everything that is read here: the same digest means the same result."""
+        digest = hashlib.sha256(repr(self._user_app()).encode())
+        for path in sorted(self._files):
+            if path.endswith("apps.py") or "migrations/" in path:
+                source = self._files[path]
+                digest.update(f"{path}\0{len(source)}\0".encode("utf-8", "surrogatepass") + source)
+        return digest.hexdigest()
 
     def snapshot(self, version: str | None = None) -> ProjectState:
         """The schema right after ``version`` ran, or after every migration."""
         if version is None:
             if self._latest is None:
                 self._latest = self._replay(self.versions)
-            return copy.deepcopy(self._latest)
+                if self._history is not None:
+                    found = Replayed(self.versions, self.problems, self.replaced, self._latest)
+                    self._history.put(self._digest, found)
+            return self._latest.copy()
         return self._replay(self.versions[: self.versions.index(version) + 1])
 
     def parse(self, source: bytes, path: str, state: ProjectState) -> ParsedMigration:
@@ -155,6 +188,7 @@ class Registry:
             p
             for p in self._files
             if p.endswith(".sql")
+            and "migrations/" in p
             and "migrations" in PurePosixPath(p).parts[:-1]
             and not re.search(r"(^|[._-])(down|rollback|undo)\.sql$", PurePosixPath(p).name)
         ]
@@ -164,6 +198,8 @@ class Registry:
         found: dict[MigrationId, _Django] = {}
         links: dict[MigrationId, Links] = {}
         for path in sorted(self._files):
+            if "migrations/" not in path:
+                continue
             parts = PurePosixPath(path)
             if parts.suffix != ".py" or parts.parent.name != "migrations" or parts.stem[0] in "_~":
                 continue

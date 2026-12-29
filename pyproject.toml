@@ -41,6 +41,7 @@ packages = ["src/migrascope"]
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.140",
     "mypy>=1.18",
     "pytest>=8.4",
     "pytest-xdist>=3.8",

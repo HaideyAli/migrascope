@@ -6,7 +6,8 @@ drift apart, so both are kept.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from operator import attrgetter
 
 from migrascope.core.types import Operation, SchemaChange, Scope
 
@@ -31,10 +32,17 @@ class Table:
     # False if part of the definition could not be read, so a missing column proves nothing.
     complete: bool = True
 
+    def copy(self) -> Table:
+        columns = {name: Column(*_COLUMN(column)) for name, column in self.columns.items()}
+        return Table(columns, self.complete)
+
 
 @dataclass(slots=True)
 class Database:
     tables: dict[str, Table] = field(default_factory=dict)
+
+    def copy(self) -> Database:
+        return Database({name: table.copy() for name, table in self.tables.items()})
 
     @staticmethod
     def key(schema: str | None, table: str) -> str:
@@ -104,6 +112,11 @@ class Model:
     complete: bool = False
     fields: dict[str, Field] = field(default_factory=dict)
 
+    def copy(self) -> Model:
+        copied = Model(*_MODEL(self))
+        copied.fields = {name: Field(*_FIELD(item)) for name, item in self.fields.items()}
+        return copied
+
 
 @dataclass(slots=True)
 class ProjectState:
@@ -111,3 +124,12 @@ class ProjectState:
 
     models: dict[tuple[str, str], Model] = field(default_factory=dict)
     database: Database = field(default_factory=Database)
+
+    def copy(self) -> ProjectState:
+        """Every object is new, as with ``deepcopy``, which takes ten times as long."""
+        return ProjectState({k: m.copy() for k, m in self.models.items()}, self.database.copy())
+
+
+_COLUMN = attrgetter(*(f.name for f in fields(Column)))
+_FIELD = attrgetter(*(f.name for f in fields(Field)))
+_MODEL = attrgetter(*(f.name for f in fields(Model)))
