@@ -1,0 +1,16 @@
+# The replay ends at each pin. Zulip and Saleor use the pins of the accuracy benchmark.
+
+[[repo]]
+name = "zulip/zulip"
+role = "dev"
+pin = "c34b9078a0acf58b65bf3f3dd500ac9004468251"
+
+[[repo]]
+name = "saleor/saleor"
+role = "dev"
+pin = "30e96205b5ec2045a8f298aea62f831a296eecfe"
+
+[[repo]]
+name = "PostHog/posthog"
+role = "perf"
+pin = "91bf421c3992a75773e7b2a5194978f76b57fa22"
