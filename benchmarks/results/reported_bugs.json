@@ -1,0 +1,143 @@
+{
+  "list_sha256": "43a2f3f78edb6c3e843a82c1db1977ca9c58979caddaabd75dd281ec6e037dcd",
+  "bugs": 17,
+  "caught": 14,
+  "results": [
+    {
+      "id": "ads-edulog-semester",
+      "outcome": "missed",
+      "lines": 4,
+      "breaking_lines": 0,
+      "review_lines": 0,
+      "verdict": "needs_review"
+    },
+    {
+      "id": "carebridge-photo_url",
+      "outcome": "caught",
+      "lines": 1,
+      "breaking_lines": 1,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "django-discord-bot-is_deleted",
+      "outcome": "caught",
+      "lines": 1,
+      "breaking_lines": 1,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "dokabot-vector_store_file_id",
+      "outcome": "caught",
+      "lines": 4,
+      "breaking_lines": 4,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "eceee_v4-layout",
+      "outcome": "caught",
+      "lines": 6,
+      "breaking_lines": 6,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "immodash-user",
+      "outcome": "caught",
+      "lines": 1,
+      "breaking_lines": 1,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "koala_budget-is_active",
+      "outcome": "caught",
+      "lines": 2,
+      "breaking_lines": 2,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "koala_budget-team",
+      "outcome": "caught",
+      "lines": 2,
+      "breaking_lines": 2,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "moldpark-mold",
+      "outcome": "caught",
+      "lines": 1,
+      "breaking_lines": 1,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "motofinai-financing-management-system-status",
+      "outcome": "caught",
+      "lines": 2,
+      "breaking_lines": 2,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "openimis-be_py-modulo",
+      "outcome": "caught",
+      "lines": 2,
+      "breaking_lines": 2,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "quantum-digital-user",
+      "outcome": "missed",
+      "lines": 3,
+      "breaking_lines": 0,
+      "review_lines": 0,
+      "verdict": "needs_review"
+    },
+    {
+      "id": "r_progmetal_spotify-genre",
+      "outcome": "caught",
+      "lines": 1,
+      "breaking_lines": 1,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "safe-transaction-service-erc20_block_number",
+      "outcome": "missed",
+      "lines": 1,
+      "breaking_lines": 0,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "sns-toolkit-archive-notes",
+      "outcome": "caught",
+      "lines": 1,
+      "breaking_lines": 1,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "thisisahousegallery-featured_image",
+      "outcome": "caught",
+      "lines": 1,
+      "breaking_lines": 1,
+      "review_lines": 0,
+      "verdict": "breaking"
+    },
+    {
+      "id": "wellpoint_final-phone",
+      "outcome": "caught",
+      "lines": 2,
+      "breaking_lines": 2,
+      "review_lines": 0,
+      "verdict": "breaking"
+    }
+  ]
+}
