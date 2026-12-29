@@ -9,6 +9,8 @@ from pathlib import Path
 
 from benchmarks.evaluation.score import Label
 
+# Whose answers count as ground truth, and how results describe them. A case has one labeler.
+GROUND_TRUTH = {"main": "a person", "ai": "an AI model"}
 LABELS = Path(__file__).resolve().parents[1] / "datasets" / "labels"
 
 

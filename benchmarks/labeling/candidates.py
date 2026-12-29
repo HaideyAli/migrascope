@@ -1,4 +1,4 @@
-"""Which lines of a case a person judges. See "Which lines are labeled" in METHODOLOGY.md."""
+"""Which lines of a case the labeler judges. See "Which lines are labeled" in METHODOLOGY.md."""
 
 from __future__ import annotations
 

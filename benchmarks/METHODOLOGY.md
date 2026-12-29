@@ -23,7 +23,7 @@ A code location that uses the changed table or column and would fail or give wro
 
 - The definition of a field or model counts, on its first line, when the database loses the column or table. Django names every field of a model in its queries, so the definition alone makes them fail.
 
-A person assigns every label. Labelers do not see the analyzer's output for a case before labeling it.
+Most labels are AI-made. See "Who assigned the labels". Labels are assigned without looking at the analyzer's output for the case.
 
 ## Repositories and split
 
@@ -56,7 +56,7 @@ Code files are changed `.py` files that are neither tests nor migrations.
 | `main` | 1 to 15 | Headline precision and recall, and the minimum dataset size |
 | `zero_code` | 0 | Reported separately: often safe migrations, which test for false alarms |
 
-More than 15 is excluded because labeling by hand becomes unreliable. This makes the benchmark unrepresentative of very large refactors.
+More than 15 is excluded because labeling becomes unreliable. This makes the benchmark unrepresentative of very large refactors.
 
 A test file is one inside a `test`, `tests` or `testing` directory, or named `tests.py`, `conftest.py`, `test_*.py` or `*_test.py`.
 
@@ -89,7 +89,7 @@ If not every case is labeled, the order is fixed in advance. Commits are sorted 
 
 These rules, and the scoring rules below, were written before any case was labeled.
 
-A person judges **candidate lines**: every line of the code at the parent commit that
+The labeler judges **candidate lines**: every line of the code at the parent commit that
 
 - contains the old name as a whole word, or inside a Django lookup such as `customer__email`,
 - contains a name Django derives from it: `<field>_id`, `get_<field>_display`, the default table name, `<model>_set`, or the field's `related_name`, or
@@ -103,7 +103,29 @@ If a case has more than 100 application candidates, a random sample of 100 is la
 
 After a case is labeled, each tool's findings outside its candidate pool are shown for judging, without saying which tool made them, and their number is reported.
 
-A second person labels ten of the same cases without seeing the first person's answers. Agreement is reported as a percentage and as Cohen's kappa.
+If a second person labels some of the same cases, without seeing the first answers, agreement is reported as a percentage and as Cohen's kappa. No second person has done so yet.
+
+## Who assigned the labels
+
+| Labels | Cases | Lines | File |
+|---|---|---|---|
+| The author | The first 3 | 50 | `datasets/labels/dev/main.jsonl` |
+| An AI model | The next 27 | 1,249 | `datasets/labels/dev/ai.jsonl` |
+
+The AI model judged each line from the code at the parent commit. It did not open the analyzer's code or output while labeling.
+
+**These labels are not independent of the tool.** The model already knew how the analyzer works, so the two may share the same mistakes, and the scores may be better than independent labels would give. No person has checked the AI-made labels yet. Results state how many cases each labeler did.
+
+The rules above leave some lines open. The AI-made labels follow these conventions:
+
+- A statement over several lines is marked on the line that names the field or model.
+- A keyword passed to the model's constructor, or a key later used as one, is affected. The same keyword passed to an ordinary function is not.
+- A key read from a `.values()` row of the model is affected.
+- Calling a function, method or property that uses the field is not. The line inside it is.
+- Imports, type annotations, comments, API parameters and event names are not affected. Neither is `except Model.DoesNotExist`.
+- Saving or deleting an instance of a deleted or renamed model, or running a query on it, is affected.
+- An entry in a list of field names that code uses to read or write the model is affected.
+- "Unsure" is used where a name reaches the model only through `locals()`, and for table and column names in exported data files.
 
 ## Scoring
 
@@ -147,5 +169,7 @@ Most of the projects are small, and many of the bugs were fixed within a day. Th
 - A migration whose own file name looked like a test was excluded as a test application.
 - Custom and computed operations left no exclusion record. They are now `opaque_operation`.
 - A field or model rename that keeps its column or table is now recorded with scope `state`.
+
+**Labeler changed, after 3 cases were labeled and before anything was scored.** The rules first said that a person assigns every label. An AI model labeled the other 27 of the first 30 cases, because labeling them all by hand took too long. The choice of cases and lines did not change.
 
 **Clarification, before any case was labeled or scored.** The rules now say when the definition of a field or model counts as affected. The dataset did not change.

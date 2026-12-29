@@ -4,7 +4,7 @@ Migrascope reads the database migrations in a pull request and lists the applica
 
 It covers Python code that uses Django models, Django and PostgreSQL migrations, SQL inside Python strings, and `.sql` files. It only parses text: it never imports or runs your code, and it needs no database.
 
-**Status:** early. There are no accuracy figures yet. A benchmark on real commits from five open-source Django projects is in progress, and its rules are in [METHODOLOGY.md](benchmarks/METHODOLOGY.md).
+**Status:** early. There are no accuracy figures yet. A benchmark on real commits from five open-source Django projects is in progress, and its rules are in [METHODOLOGY.md](benchmarks/METHODOLOGY.md). Of the first 30 cases, the author labeled 3 and an AI model labeled 27. No person has checked the AI-made labels yet.
 
 ## Example
 

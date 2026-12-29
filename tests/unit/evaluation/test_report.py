@@ -1,10 +1,13 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from benchmarks.cases import Case, Prediction
+from benchmarks.evaluation.__main__ import owners
 from benchmarks.evaluation.report import Judged, build, interval, summarize, to_markdown
 from benchmarks.evaluation.score import Label, Score
+from benchmarks.labeling.store import Store
 
 
 def judged(commit: str, answers: str, found: list[tuple[int, str]]) -> Judged:
@@ -57,4 +60,23 @@ def test_report_tables() -> None:
     json.dumps(data)
     text = to_markdown(data, "Development results")
     assert "3 labeled cases from 3 commits, 7 labeled lines" in text
+    assert "Cases labeled: 3 by a person." in text
     assert "| v0 | n/a | 0.0%" in text
+
+
+def test_report_says_who_labeled_the_cases() -> None:
+    mixed = [judged("c1", "y", []), judged("c2", "y", []), judged("c3", "n", [])]
+    mixed[1].labeled_by = mixed[2].labeled_by = "an AI model"
+    data = build(mixed, 0, ["v0", "migrascope"])
+    assert data["cases_labeled_by"] == {"a person": 1, "an AI model": 2}
+    assert "1 by a person and 2 by an AI model" in to_markdown(data, "Results")
+
+
+def test_a_case_has_one_labeler(tmp_path: Path) -> None:
+    first, second = Store("dev", "main", tmp_path), Store("dev", "ai", tmp_path)
+    first.finish("a")
+    second.finish("b")
+    assert owners([first, second]) == {"a": first, "b": second}
+    second.finish("a")
+    with pytest.raises(ValueError, match="a is labeled in"):
+        owners([first, second])

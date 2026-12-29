@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +24,7 @@ class Judged:
     unsampled: set[tuple[str, int]]
     predictions: Mapping[str, list[Prediction]]
     unread: int = 0
+    labeled_by: str = "a person"
 
     def score(self, tool: str, *, tests: bool = False) -> Score:
         found = [p for p in self.predictions[tool] if (p.file, p.line) not in self.unsampled]
@@ -120,6 +121,7 @@ def build(judged: Sequence[Judged], sampled: int, tools: Sequence[str]) -> dict[
         "cases": len(judged),
         "commits": len({j.case.commit for j in judged}),
         "sampled_cases": sampled,
+        "cases_labeled_by": dict(sorted(Counter(j.labeled_by for j in judged).items())),
         "labeled_lines": sum(len(j.labels) for j in judged),
         "unread_places": sum(j.unread for j in judged),
         "tools": {tool: summarize(judged, tool) for tool in tools},
@@ -133,11 +135,13 @@ def build(judged: Sequence[Judged], sampled: int, tools: Sequence[str]) -> dict[
 
 
 def to_markdown(data: Mapping[str, Any], title: str) -> str:
+    who = " and ".join(f"{count} by {name}" for name, count in data["cases_labeled_by"].items())
     lines = [
         f"# {title}",
         "",
         f"{data['cases']} labeled cases from {data['commits']} commits, "
-        f"{data['labeled_lines']} labeled lines. {data['sampled_cases']} cases had more than 100 "
+        f"{data['labeled_lines']} labeled lines. Cases labeled: {who}. "
+        f"{data['sampled_cases']} cases had more than 100 "
         "candidates and were sampled. Ranges are 95% bootstrap intervals over commits. "
         "Rules: [METHODOLOGY.md](../METHODOLOGY.md).",
         "",
