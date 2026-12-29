@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -58,8 +59,19 @@ class ProjectScanner:
         self._python = PythonScanner(reading, self.index, self.database)
 
     def scan(self, paths: Iterable[str] | None = None) -> ProjectScan:
+        # Syntax trees and answers stay alive for the whole scan, so looking through them for
+        # garbage again and again finds nothing.
+        collecting = gc.isenabled()
+        gc.disable()
+        try:
+            return self._scan(sorted(self.files if paths is None else paths))
+        finally:
+            if collecting:
+                gc.enable()
+
+    def _scan(self, paths: list[str]) -> ProjectScan:
         result = ProjectScan()
-        for path in sorted(self.files if paths is None else paths):
+        for path in paths:
             if not is_application_code(path):
                 continue
             try:

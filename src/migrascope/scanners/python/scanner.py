@@ -162,6 +162,10 @@ _SQL_TEXT = re.compile(
     r"|(?:CREATE|ALTER|DROP)\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW)\b|TRUNCATE\s)",
     re.IGNORECASE | re.DOTALL,
 )
+# A string without any of these cannot match, whatever its placeholders and escapes stand for.
+_MAY_BE_SQL = re.compile(
+    rb"[\\{]|SELECT|UPDATE|INSERT|DELETE|WITH|CREATE|ALTER|DROP|TRUNCATE", re.IGNORECASE
+)
 _LIST_ANNOTATIONS = {
     "list", "List", "set", "Set", "frozenset", "FrozenSet", "Sequence", "Iterable", "Iterator",
     "Collection", "AbstractSet", "MutableSequence", "Generator", "AsyncIterator", "AsyncIterable",
@@ -192,6 +196,7 @@ _ONLY_READS = {
 _LITERALS = {"list", "tuple", "set", "dictionary", "string", "concatenated_string"}
 _DEPTH = 12
 _CONFIDENCE = (Confidence.LOW, Confidence.MEDIUM, Confidence.HIGH)
+_RANK = {confidence: rank for rank, confidence in enumerate(Confidence)}
 _FIXTURE = re.compile(
     rb"^@(?:pytest\.|pytest_asyncio\.)?fixture\b[^\n]*\n(?:[^\n]*\n){0,8}?(?:async )?def (\w+)\(",
     re.MULTILINE,
@@ -236,7 +241,10 @@ class PythonScanner:
         self._running: set[object] = set()
         self._frames: list[_Frame] = []
         self._fixtures: dict[str, list[str]] | None = None
-        self._hints: dict[str, ModelKey | None] = {}
+        # Files whose fixtures a test in this folder can use, nearest first.
+        self._conftests: dict[str, list[str]] = {}
+        # Whether a fixture yields its value, by file and name.
+        self._yields: dict[tuple[str, str], bool] = {}
         self._admin: dict[str, dict[str, Types]] = {}
         self._snake: dict[str, set[ModelKey]] = {}
         for model in index.models.values():
@@ -345,9 +353,14 @@ class PythonScanner:
                 if path.endswith(".py") and b"fixture" in source:
                     for found in _FIXTURE.finditer(source):
                         self._fixtures.setdefault(found[1].decode(), []).append(path)
-        paths = self._fixtures.get(name, [])
-        folder = PurePosixPath(module.path).parent
-        near = [module.path, *(str(f / "conftest.py") for f in (folder, *folder.parents))]
+        paths = self._fixtures.get(name)
+        if not paths:
+            return UNKNOWN
+        folder = module.path.rpartition("/")[0]
+        if folder not in self._conftests:
+            above = PurePosixPath(folder)
+            self._conftests[folder] = [str(f / "conftest.py") for f in (above, *above.parents)]
+        near = [module.path, *self._conftests[folder]]
         shared = [p for p in paths if not PurePosixPath(p).name.startswith("test")]
         chosen = next((p for p in near if p in paths), shared[0] if len(shared) == 1 else None)
         if chosen is None:
@@ -360,7 +373,10 @@ class PythonScanner:
             Symbol(f"{source_module.name}.{name}", source_module, node), None, depth
         )
         # A fixture hands over what it yields, not the generator.
-        return stored(items(result)) if any(n.type == "yield" for n in walk(node)) else result
+        key = chosen, name
+        if key not in self._yields:
+            self._yields[key] = any(n.type == "yield" for n in walk(node))
+        return stored(items(result)) if self._yields[key] else result
 
     def member(self, symbol: Symbol, name: str, depth: int) -> Types:
         """An attribute of an instance of a project class."""
@@ -544,13 +560,12 @@ class _Visitor:
             reference.access,
             reference.kind,
         )
-        order = list(Confidence)
         known = self._references.get(key)
         inserts = reference.inserts or (known.inserts if known is not None else None)
         if known is not None and known.inserts != inserts:
             known = self._references[key] = replace(known, inserts=inserts)
         reference = replace(reference, inserts=inserts)
-        if known is None or order.index(reference.confidence) < order.index(known.confidence):
+        if known is None or _RANK[reference.confidence] < _RANK[known.confidence]:
             self._references[key] = reference
 
     def _cannot(self, node: Node, reason: str, operation: str | None = None) -> None:
@@ -2102,6 +2117,8 @@ class _Visitor:
                 and self._sql_string(inner[0], True, required)
             )
         if node.type not in ("string", "concatenated_string", "binary_operator"):
+            return False
+        if node.type == "string" and not _MAY_BE_SQL.search(node.text or b""):
             return False
         found = template(self.module.constants, node, braces=braces)
         if found is None or not _SQL_TEXT.match(found.value):

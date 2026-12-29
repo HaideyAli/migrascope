@@ -89,6 +89,14 @@ class StringValue:
 
 _MUTATORS = {"append", "extend", "insert", "pop", "remove", "clear", "update", "sort", "reverse"}
 _NEW_SCOPES = {"function_definition", "class_definition", "lambda"}
+# The statements and expressions that can give a name a value, change it or take it away.
+_BINDS = _NEW_SCOPES | {
+    "assignment", "augmented_assignment", "call", "global_statement", "delete_statement",
+    "import_statement", "import_from_statement", "for_statement", "named_expression",
+    "as_pattern_target",
+}  # fmt: skip
+# The most common nodes, and none of them has anything of interest inside.
+_LEAVES = {"identifier", "integer", "comment", "string_start", "string_content", "string_end"}
 
 
 class Constants:
@@ -110,11 +118,16 @@ class Constants:
         stack = [(root, False)]
         while stack:
             node, local = stack.pop()
-            self._visit(node, local)
-            if node.type in _NEW_SCOPES:
-                body = node.child_by_field_name("body")
-                local = body is None or body.id not in self._blocks
-            stack.extend((child, local) for child in node.named_children)
+            kind = node.type
+            if kind in _LEAVES:
+                continue
+            if kind in _BINDS:
+                self._visit(node, local)
+                if kind in _NEW_SCOPES:
+                    body = node.child_by_field_name("body")
+                    local = body is None or body.id not in self._blocks
+            for child in node.named_children:
+                stack.append((child, local))
 
     def _visit(self, node: Node, local: bool) -> None:
         kind = node.type
@@ -351,10 +364,16 @@ def walk(node: Node) -> Iterator[Node]:
         stack.extend(reversed(current.named_children))
 
 
+# One line, no prefix and no escapes, so the value is what stands between the quotes.
+_PLAIN = re.compile(r"'[^'\\\r\n\0]*'|\"[^\"\\\r\n\0]*\"")
+
+
 def _literal(node: Node) -> StringValue | None:
     if any(child.type == "interpolation" for child in node.named_children):
         return None
     source = text(node)
+    if _PLAIN.fullmatch(source):
+        return StringValue(source[1:-1], line(node), True)
     try:
         with warnings.catch_warnings():
             # Warnings quote the source, which must not leak from held-out repositories.

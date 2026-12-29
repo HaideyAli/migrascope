@@ -124,7 +124,9 @@ def split_statements(tokens: list[Token]) -> Iterator[list[Token]]:
 
 
 def first_line_of(error: Exception) -> str:
-    return (str(error).splitlines() or [type(error).__name__])[0]
+    message = (str(error).splitlines() or [type(error).__name__])[0]
+    # SQLGlot names one of several missing keywords, not always the same one.
+    return re.sub(r"Required keyword: '\w+' missing", "Required keyword missing", message)
 
 
 def identifier_name(node: exp.Expr | None) -> str | None:
