@@ -11,3 +11,6 @@ dist/
 
 # Unscored per-case output
 benchmarks/results/raw/
+
+# Secrets of the hosted service
+.env

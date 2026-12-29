@@ -1,0 +1,71 @@
+# The hosted service on one machine. See service/README.md.
+x-app: &app
+  build:
+    context: .
+    dockerfile: service/Dockerfile
+  image: migrascope-service
+  environment: &environment
+    DATABASE_URL: postgresql://migrascope:${POSTGRES_PASSWORD:?set it in .env}@postgres/migrascope
+    REDIS_URL: redis://redis:6379/0
+    API_KEY: ${API_KEY:?set it in .env}
+    WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set it in .env}
+    ALLOWED_REPOS: ${ALLOWED_REPOS:?set it in .env}
+    GIT_URL: ${GIT_URL:-https://github.com}
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  restart: unless-stopped
+  # The code being analyzed is untrusted. It is only parsed, and this limits what a flaw in a
+  # parser could reach.
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  api:
+    <<: *app
+    ports: ["127.0.0.1:${PORT:-8000}:8000"]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      retries: 6
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "service.tasks", "worker", "--concurrency", "${WORKERS:-1}"]
+    depends_on:
+      api: { condition: service_healthy }
+    volumes: ["clones:/var/lib/migrascope"]
+    mem_limit: ${WORKER_MEMORY:-2g}
+    cpus: ${WORKER_CPUS:-2}
+    pids_limit: 100
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: migrascope
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "migrascope"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-alpine
+    # The cache may be dropped when memory is short. Queued jobs have no expiry and stay.
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru", "--appendonly", "yes"]
+    volumes: ["redis:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  clones:
+  postgres:
+  redis:
