@@ -14,6 +14,16 @@ inputs:
   head:
     description: Commit or branch to check. Defaults to the pull request's head.
     default: ${{ github.event.pull_request.head.sha || github.sha }}
+  fail-on:
+    description: >-
+      What fails the check: breaking, risk, never, or a severity (critical, high, medium or low).
+      Defaults to fail_on in migrascope.toml, or breaking.
+    default: ""
+  upload-sarif:
+    description: >-
+      Set to true to also send the findings to GitHub code scanning. The job then needs the
+      security-events write permission.
+    default: "false"
 
 runs:
   using: composite
@@ -29,6 +39,8 @@ runs:
         PROJECT: ${{ inputs.project }}
         BASE: ${{ inputs.base }}
         HEAD: ${{ inputs.head }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        SARIF: ${{ runner.temp }}/migrascope.sarif
       run: |
         if [ -z "$BASE" ]; then
           echo "::error::Migrascope needs a base to compare with. Run it on pull_request, or set 'base'."
@@ -36,4 +48,12 @@ runs:
         fi
         uv run --no-project --isolated --python 3.12 --with "$ACTION_PATH" \
           migrascope diff --project "$PROJECT" --base="$BASE" --head="$HEAD" \
-          --summary "$GITHUB_STEP_SUMMARY" --annotations
+          --summary "$GITHUB_STEP_SUMMARY" --annotations --sarif "$SARIF" \
+          --no-cache ${FAIL_ON:+--fail-on="$FAIL_ON"}
+    - name: Send the findings to code scanning
+      # The findings matter most when the check fails.
+      if: ${{ !cancelled() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ runner.temp }}/migrascope.sarif
+        category: migrascope

@@ -61,8 +61,8 @@ TEMPLATE = """\
 # Files that should not be reported, as glob patterns.
 ignore = []
 
-# Exit with an error for "breaking" findings, for "risk" (breaking or deploy-order risk),
-# or "never".
+# Exit with an error for "breaking" findings, for "risk" (breaking or deploy-order risk), for
+# anything at least as severe as "critical", "high", "medium" or "low", or "never".
 fail_on = "breaking"
 
 # How many levels of callers to list for an affected function.
@@ -73,6 +73,9 @@ call_depth = 2
 # breaking = "critical"
 # deploy_order_risk = "medium"
 """
+
+
+FAIL_ON = ("breaking", "risk", "critical", "high", "medium", "low", "never")
 
 
 class ConfigError(Exception):
@@ -118,8 +121,8 @@ def read_config(data: Mapping[str, Any]) -> Config:
         raise ConfigError(f"{FILE_NAME}: ignore must be a list of patterns")
     config.ignore = tuple(ignore)
     config.fail_on = data.get("fail_on", config.fail_on)
-    if config.fail_on not in ("breaking", "risk", "never"):
-        raise ConfigError(f'{FILE_NAME}: fail_on must be "breaking", "risk" or "never"')
+    if config.fail_on not in FAIL_ON:
+        raise ConfigError(f"{FILE_NAME}: fail_on must be one of {', '.join(FAIL_ON)}")
     config.call_depth = data.get("call_depth", config.call_depth)
     if type(config.call_depth) is not int or config.call_depth < 0:
         raise ConfigError(f"{FILE_NAME}: call_depth must be zero or more")

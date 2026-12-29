@@ -24,7 +24,13 @@ jobs:
       - id: compatible
         uses: ./
         with: { project: demo, base: main, head: compatible }
-      - name: The breaking branch must fail the check
+      - id: never
+        uses: ./
+        with: { project: demo, base: main, head: breaking, fail-on: never }
+      - name: The breaking branch must fail the check, and write its findings
         env:
           OUTCOME: ${{ steps.breaking.outcome }}
-        run: test "$OUTCOME" = failure
+          SARIF: ${{ runner.temp }}/migrascope.sarif
+        run: |
+          test "$OUTCOME" = failure
+          test "$(jq '.runs[0].results | length' "$SARIF")" -gt 0

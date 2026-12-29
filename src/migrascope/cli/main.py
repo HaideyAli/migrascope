@@ -18,11 +18,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from migrascope.analysis.engine import Report, check_migration, compare
-from migrascope.config import FILE_NAME, TEMPLATE, Config, ConfigError, load_config
+from migrascope.config import FAIL_ON, FILE_NAME, TEMPLATE, Config, ConfigError, load_config
 from migrascope.core.git import GitError, merge_base, read_commit, read_directory, resolve
 from migrascope.migrations.django import parse_django
 from migrascope.migrations.sql import parse_sql
 from migrascope.reports.render import to_annotations, to_json, to_markdown, to_text
+from migrascope.reports.sarif import to_sarif
 from migrascope.scanners.cache import ScanCache
 from migrascope.scanners.scan import ProjectScan, is_application_code, is_installed, scan_project
 from migrascope.schema.registry import Registry
@@ -72,6 +73,12 @@ def _parser() -> argparse.ArgumentParser:
     output = argparse.ArgumentParser(add_help=False)
     output.add_argument("--format", choices=["text", "markdown", "json"], default="text")
     output.add_argument("--summary", type=Path, help="also append a Markdown report to this file")
+    output.add_argument("--sarif", type=Path, help="also write the findings as SARIF to this file")
+    output.add_argument(
+        "--fail-on",
+        choices=FAIL_ON,
+        help=f"what makes the check fail (default: fail_on in {FILE_NAME}, or breaking)",
+    )
     output.add_argument(
         "--annotations", action="store_true", help="also print GitHub workflow annotations"
     )
@@ -195,6 +202,13 @@ def _report(
                 file.write(to_markdown(report, files))
         except OSError as error:
             raise UsageError(f"cannot write {options.summary}: {error.strerror}") from error
+    if options.sarif is not None:
+        try:
+            options.sarif.write_text(to_sarif(report), encoding="utf-8", newline="\n")
+        except OSError as error:
+            raise UsageError(f"cannot write {options.sarif}: {error.strerror}") from error
+    if options.fail_on is not None:
+        config.fail_on = options.fail_on
     return 1 if report.fails(config) else 0
 
 

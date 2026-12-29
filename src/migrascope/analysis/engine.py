@@ -123,6 +123,15 @@ class Report:
         return "ok"
 
     def fails(self, config: Config) -> bool:
+        if config.fail_on in set(Severity):
+            failing_severities = list(Severity)[
+                : list(Severity).index(Severity(config.fail_on)) + 1
+            ]
+            return any(
+                f.severity in failing_severities
+                for f in self.findings
+                if f.status is not Status.RESOLVED and not f.repeated
+            )
         failing = {"breaking": ("breaking",), "risk": ("breaking", "deploy_order_risk")}
         return self.verdict in failing.get(config.fail_on, ())
 

@@ -1,9 +1,10 @@
 import json
 
 from migrascope.analysis.engine import ChangeReport, Finding, Report
-from migrascope.config import Severity, Status
+from migrascope.config import FAIL_ON, Config, Severity, Status
 from migrascope.core.types import Confidence, Location, Operation, SchemaChange, Scope
 from migrascope.reports.render import to_annotations, to_json, to_markdown, to_text
+from migrascope.reports.sarif import to_sarif
 
 CHANGE = SchemaChange(
     operation=Operation.RENAME_COLUMN,
@@ -78,3 +79,31 @@ def test_annotations_escape_what_would_end_them() -> None:
     first, second = text.splitlines()
     assert first == ("::error file=shop/a%2Cb.py,line=2,title=Migrascope%3A breaking::a%0Ab")
     assert second.startswith("::warning ")
+
+
+def test_sarif_has_one_result_per_open_finding() -> None:
+    hidden = finding(3, Status.RESOLVED), finding(2, repeated=True)
+    risk = finding(4, Status.DEPLOY_ORDER_RISK, severity=Severity.MEDIUM)
+    odd = finding(1, location=Location("shop/50% off #1.py", 1))
+    run = json.loads(to_sarif(report(finding(2), risk, odd, *hidden)))["runs"][0]
+    assert [(r["ruleId"], r["level"]) for r in run["results"]] == [
+        ("breaking", "error"),
+        ("deploy_order_risk", "warning"),
+        ("breaking", "error"),
+    ]
+    assert {r["ruleId"] for r in run["results"]} <= {
+        r["id"] for r in run["tool"]["driver"]["rules"]
+    }
+    places = [r["locations"][0]["physicalLocation"] for r in run["results"]]
+    assert places[0] == {
+        "artifactLocation": {"uri": "shop/a%2Cb.py"},
+        "region": {"startLine": 2},
+    }
+    assert places[2]["artifactLocation"]["uri"] == "shop/50%25%20off%20%231.py"
+
+
+def test_a_severity_can_decide_what_fails() -> None:
+    medium = report(finding(2, Status.UNRESOLVED, severity=Severity.MEDIUM))
+    assert [level for level in FAIL_ON if medium.fails(Config(fail_on=level))] == ["medium", "low"]
+    settled = report(finding(2, Status.RESOLVED), finding(2, repeated=True))
+    assert not settled.fails(Config(fail_on="low"))
