@@ -82,6 +82,12 @@ _RETURNS_INSTANCE = {
     "raw_get", "aearliest", "alatest",
 }  # fmt: skip
 _RETURNS_PAIR = {"get_or_create", "update_or_create", "aget_or_create", "aupdate_or_create"}
+# Methods that send a query built earlier, and those of an instance that need its table.
+_RUNS_QUERY = {
+    "get", "first", "last", "earliest", "latest", "count", "exists", "delete", "update",
+    "aggregate", "aget", "afirst", "alast", "acount", "aexists", "adelete", "aupdate",
+}  # fmt: skip
+_TOUCHES_ROW = {"save", "asave", "delete", "adelete", "refresh_from_db", "arefresh_from_db"}
 _RETURNS_NOTHING_USEFUL = {
     "count", "exists", "delete", "update", "aggregate", "acount", "aexists", "adelete", "aupdate",
     "bulk_update", "explain", "set", "add", "remove", "clear", "aset", "aadd", "aremove",
@@ -179,6 +185,7 @@ _COPIES = {
     "copy",
 }
 _BUILTINS = {"int", "str", "bool", "float", "bytes", "dict", "list", "set", "tuple", "None"}
+_LITERALS = {"list", "tuple", "set", "dictionary", "string", "concatenated_string"}
 _DEPTH = 12
 _CONFIDENCE = (Confidence.LOW, Confidence.MEDIUM, Confidence.HIGH)
 _FIXTURE = re.compile(
@@ -427,6 +434,10 @@ class _Visitor:
         self.context: list[list[tuple[ModelKey, Certainty, frozenset[str]]]] = []
         self.returned: list[Types] = []
         self.branch = 0
+        # Where to report a name that is written in another file than the code using it.
+        self.place: Location | None = None
+        # Lists and dictionaries being read, in case one contains itself.
+        self._following: set[int] = set()
         self._references: dict[object, Reference] = {}
         self._unresolved: dict[object, Unresolved] = {}
         self._uses: dict[Use, None] = {}
@@ -505,16 +516,17 @@ class _Visitor:
             confidence = _CONFIDENCE[Certainty.GUESS if guessed else certainty]
             self._record(
                 Reference(
-                    location=Location(self.module.path, line(node)),
+                    location=self.place or Location(self.module.path, line(node)),
                     table=owner.table,
                     column=item.column if item is not None else None,
                     access=access,
                     kind=kind,
                     confidence=confidence,
                     resolution=resolution,
-                    symbol=".".join(self.symbols) or None,
+                    symbol=".".join(self.symbols) or None if self.place is None else None,
                     model=f"{owner.key[0]}.{owner.name}",
                     field=item.name if item is not None else None,
+                    statement=_statement(node) if self.place is None else None,
                 )
             )
 
@@ -637,6 +649,8 @@ class _Visitor:
         return UNKNOWN
 
     def _model_reference(self, node: Node, found: ModelClass, resolution: str) -> None:
+        if _names_exception(node):
+            resolution = "exception class"
         self._refer(
             node, self.index.models[found.model], None, Access.READ, found.certainty, resolution
         )
@@ -848,8 +862,34 @@ class _Visitor:
             if source is not None:
                 with self._about(subjects):
                     self._field_names(source, "source argument")
+        if model is not None and not is_meta and value is not None:
+            self._field_table(value, model)
         types = self.visit(value)
         self.scopes[-1][name] = types
+
+    def _field_table(self, value: Node, model: ModelInfo) -> None:
+        """A dictionary on a model whose keys are its own fields, such as one of their types.
+
+        Code loops over such a table and reads each field by name.
+        """
+        if value.type == "dictionary":
+            keys = [pair.child_by_field_name("key") for pair in children(value)]
+        elif value.type == "call" and text(value).startswith("dict("):
+            named = arguments(value).keyword.values()
+            keys = [v.parent.child_by_field_name("name") if v.parent else None for v in named]
+        else:
+            return
+        found = []
+        for key in keys:
+            known = self.module.constants.string(key) if key is not None else None
+            name = known.value if known is not None else text(key) if key is not None else ""
+            item = self.index.field(model.key, name)
+            if key is not None and item is not None:
+                found.append((key, item))
+        if len(found) < 3 or len(found) * 4 < len(keys) * 3:
+            return
+        for key, item in found:
+            self._refer(key, *item, Access.READ, Certainty.INFERRED, "key of a table of fields")
 
     def _field_definition(self, call: Node, model: ModelInfo, item: ModelField) -> None:
         args = arguments(call)
@@ -1228,6 +1268,13 @@ class _Visitor:
                 known = self.module.constants.string(argument)
                 if known is not None:
                     found.append((argument, known.value))
+        for value in args.splats:
+            value = self._follow(value)
+            for pair in children(value) if value.type == "dictionary" else ():
+                key_node = pair.child_by_field_name("key")
+                known = self.module.constants.string(key_node)
+                if key_node is not None and known is not None:
+                    found.append((key_node, known.value))
         for place, path in found:
             for part in path.lstrip("-+").split("__"):
                 self._unknown_field(place, part, access, f"{name}() with a field's name")
@@ -1424,6 +1471,12 @@ class _Visitor:
             instances = [t for t in owners if isinstance(t, Instance)]
             if instances and name in ("save", "asave", "refresh_from_db", "arefresh_from_db"):
                 self._named_fields(instances, args, Access.WRITE if "save" in name else Access.READ)
+            if name in _TOUCHES_ROW:
+                for row in instances:
+                    self._refer(
+                        name_node or node, self.index.models[row.model], None, Access.WRITE,
+                        row.certainty, "runs a query",
+                    )  # fmt: skip
             if not owners and owner_node is not None and name_node is not None:
                 types = self._unknown_attribute(owner_node, name, name_node, Access.READ)
                 guess = [t for t in self.scanner.hint(text(owner_node)) if isinstance(t, Many)]
@@ -1525,6 +1578,11 @@ class _Visitor:
             # Most custom queryset methods end in a filter.
             return result or (Query(query.model, min(query.certainty, Certainty.INFERRED)),)
 
+        if name in _RUNS_QUERY:
+            self._refer(
+                node, self.index.models[query.model], None, Access.READ, query.certainty,
+                "runs a query",
+            )  # fmt: skip
         extra = query.extra
         if name in ("annotate", "alias", "aggregate"):
             extra = extra | set(args.keyword)
@@ -1605,7 +1663,7 @@ class _Visitor:
     def _keyword_splats(self, node: Node, name: str, args: Arguments, access: Access) -> None:
         """filter(**{"total": 1})"""
         for value in args.splats:
-            value = self.module.constants.resolve(value)
+            value = self._follow(value)
             keys = [pair.child_by_field_name("key") for pair in children(value)]
             if value.type != "dictionary" or not all(keys):
                 self._cannot(node, f"{name}() takes field names from a variable", name)
@@ -1627,14 +1685,20 @@ class _Visitor:
 
     def _condition(self, node: Node, args: Arguments) -> Types:
         """Q(...) and When(...), whose keywords are lookups on the surrounding query."""
+        later = [] if self.context else self._later_queries(node)
         for key, value in args.keyword.items():
             if key in ("then", "_connector", "_negated"):
                 continue
             label = value.parent.child_by_field_name("name") if value.parent else None
             if label is None:
                 continue
-            if self.context:
+            fits = [entry for entry in later if self._resolves(entry[0], key)]
+            if self.context or fits:
+                if fits:
+                    self.context.append(fits)
                 self._lookup_path(label, key, Access.READ, "Q() condition", missing=True)
+                if fits:
+                    self.context.pop()
             else:
                 self._loose_lookup(label, key)
         if args.has_splat:
@@ -1645,6 +1709,35 @@ class _Visitor:
             )
         self._visit_arguments(args)
         return UNKNOWN
+
+    def _later_queries(self, node: Node) -> list[tuple[ModelKey, Certainty, frozenset[str]]]:
+        """The models queried with the variable that a condition is stored in."""
+        statement: Node | None = node
+        while statement is not None and statement.type not in (
+            "assignment", "augmented_assignment", "block", "module",
+        ):  # fmt: skip
+            statement = statement.parent
+        left = statement.child_by_field_name("left") if statement is not None else None
+        if statement is None or left is None or left.type != "identifier":
+            return []
+        name, scope = text(left), statement
+        while scope.parent is not None and scope.type != "function_definition":
+            scope = scope.parent
+        models: dict[ModelKey, None] = {}
+        for call in walk(scope):
+            function = call.child_by_field_name("function") if call.type == "call" else None
+            if function is None or function.type != "attribute":
+                continue
+            method = function.child_by_field_name("attribute")
+            if method is None or text(method) not in _LOOKUP_METHODS:
+                continue
+            given = [part for value in arguments(call).positional for part in walk(value)]
+            if not any(part.type == "identifier" and text(part) == name for part in given):
+                continue
+            for owner in self._quiet(function.child_by_field_name("object")):
+                if isinstance(owner, Query):
+                    models[owner.model] = None
+        return [(model, Certainty.INFERRED, frozenset()) for model in models]
 
     def _loose_lookup(self, node: Node, path: str) -> None:
         """A Q object built away from its query: try the models this file mentions."""
@@ -1755,9 +1848,18 @@ class _Visitor:
         """Strings that name fields, alone or inside lists, tuples and dictionaries."""
         node = self.module.constants.resolve(node)
         imported = self._imported_strings(node)
+        local = self._follow(node)
         if imported is not None:
-            for name in imported:
+            for name, place in imported:
                 self._lookup_path(node, name, access, resolution, missing=missing)
+                # The list is what has to change, so it is reported as well.
+                self.place = place
+                self._lookup_path(node, name, access, resolution)
+                self.place = None
+        elif local is not node and local.type in _LITERALS and local.id not in self._following:
+            self._following.add(local.id)
+            self._field_names(local, resolution, access, missing=missing)
+            self._following.discard(local.id)
         elif node.type in ("string", "concatenated_string"):
             value = self.module.constants.string(node)
             if value is not None:
@@ -1834,7 +1936,7 @@ class _Visitor:
 
     # SQL
 
-    def _imported_strings(self, node: Node) -> list[str] | None:
+    def _imported_strings(self, node: Node) -> list[tuple[str, Location]] | None:
         """What a constant from another module holds, if it is a string or a list of them."""
         if node.type not in ("identifier", "attribute") or not self.scanner.features.constants:
             return None
@@ -1851,8 +1953,9 @@ class _Visitor:
         if value is None:
             return None
         parts = children(value) if value.type in ("list", "tuple", "set") else [value]
-        found = [constants.string(part) for part in parts]
-        known = [item.value for item in found if item is not None]
+        path = symbol.module.path
+        found = [(constants.string(part), Location(path, line(part))) for part in parts]
+        known = [(item.value, place) for item, place in found if item is not None]
         return known if len(known) == len(found) else None
 
     def _execute(self, node: Node, args: Arguments, name: str) -> bool:
@@ -2112,6 +2215,25 @@ class _Visitor:
         if local is not None:
             return any(isinstance(t, Named) and "django" in t.symbol.name for t in local)
         return symbol is None or symbol.node is None
+
+
+def _statement(node: Node) -> int:
+    """First line of the statement around a node."""
+    while node.parent is not None and node.parent.type not in ("block", "module"):
+        node = node.parent
+    return line(node)
+
+
+def _names_exception(node: Node) -> bool:
+    """Whether this is the model in ``Model.DoesNotExist``, which needs no table."""
+    for _ in range(2):
+        if node.parent is None or node.parent.type != "attribute":
+            return False
+        node = node.parent
+        name = node.child_by_field_name("attribute")
+        if name is not None and text(name) in ("DoesNotExist", "MultipleObjectsReturned"):
+            return True
+    return False
 
 
 def _identity(owner: Type | None) -> object:

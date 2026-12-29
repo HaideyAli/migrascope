@@ -70,3 +70,8 @@ def test_bad_labels_are_rejected() -> None:
         Label("a\\b.py", 1, "yes")
     with pytest.raises(ValueError, match="conflicting"):
         score([Label("a.py", 1, "yes"), Label("a.py", 1, "no")], [])
+
+
+def test_worst_case_counts_unjudged_predictions_as_wrong() -> None:
+    result = score([Label("a.py", 1, "yes")], at(1, 7, 8, 9))
+    assert (result.precision, result.precision_floor) == (1.0, 0.25)

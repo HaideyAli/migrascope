@@ -131,6 +131,7 @@ The rules above leave some lines open. The AI-made labels follow these conventio
 
 - **Prediction.** The analyzer gets the code at the parent commit plus the migrations the commit adds. Its predictions for a case are the lines it marks **breaking** for that change, at any confidence. Lines it marks "needs review" are possible uses on values of unknown type. They are scored as a second, separate variant.
 - **Precision** is the share of predicted lines that are affected. **Recall** is the share of affected lines that are predicted. Both pool the lines of all cases.
+- **Unjudged** findings are lines outside the candidate pool, which nobody labeled. They count neither way. The tables give their number, and the precision if every one of them were wrong.
 - **Migration-level recall** is the share of cases with at least one affected line in which the tool finds at least one of them.
 - "Unsure" lines are left out. Findings in the pool that the sample did not include are left out too, because the weights already account for them.
 - **Confidence intervals** are 95% bootstrap intervals from 2,000 resamples of commits.
@@ -171,5 +172,7 @@ Most of the projects are small, and many of the bugs were fixed within a day. Th
 - A field or model rename that keeps its column or table is now recorded with scope `state`.
 
 **Labeler changed, after 3 cases were labeled and before anything was scored.** The rules first said that a person assigns every label. An AI model labeled the other 27 of the first 30 cases, because labeling them all by hand took too long. The choice of cases and lines did not change.
+
+**Added after the first scored run.** The tables now show the precision if every unjudged finding were wrong. The other measures, the cases and the labels did not change. The first run is kept in `results/dev-before.md`.
 
 **Clarification, before any case was labeled or scored.** The rules now say when the definition of a field or model counts as affected. The dataset did not change.

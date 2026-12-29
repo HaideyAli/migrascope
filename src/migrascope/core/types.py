@@ -108,6 +108,8 @@ class Reference:
     field: str | None = None
     # For code that adds a row: the columns it names, or "*" for an INSERT without a list.
     inserts: tuple[str, ...] | None = None
+    # First line of the Python statement this is part of.
+    statement: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -1,0 +1,427 @@
+{
+  "cases": 30,
+  "commits": 30,
+  "sampled_cases": 8,
+  "cases_labeled_by": {
+    "a person": 3,
+    "an AI model": 27
+  },
+  "labeled_lines": 1299,
+  "unread_places": 1208,
+  "tools": {
+    "v0-keyword": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 249.0,
+      "false_positives": 915.7,
+      "false_negatives": 29.1,
+      "unjudged": 0,
+      "precision_floor": 0.21376478720363598,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.21376478720363598,
+      "precision_interval": [
+        0.10264980316937859,
+        0.4766368298987829
+      ],
+      "recall": 0.8951974199380184,
+      "recall_interval": [
+        0.7771280917793918,
+        0.9725421021100978
+      ],
+      "f1": 0.3451184986213885,
+      "f1_interval": [
+        0.1820755122112529,
+        0.6307191177743128
+      ]
+    },
+    "v1-regex": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 257.8,
+      "false_positives": 887.9,
+      "false_negatives": 20.3,
+      "unjudged": 3,
+      "precision_floor": 0.22445042613799632,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.2250380990921684,
+      "precision_interval": [
+        0.07719127940425982,
+        0.6282972296256458
+      ],
+      "recall": 0.9271115008930847,
+      "recall_interval": [
+        0.8470327214251948,
+        0.9805006168172231
+      ],
+      "f1": 0.36216722170478094,
+      "f1_interval": [
+        0.1427377105991601,
+        0.7552130198729913
+      ]
+    },
+    "migrascope": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 233.0,
+      "false_positives": 48.1,
+      "false_negatives": 45.1,
+      "unjudged": 52,
+      "precision_floor": 0.6995793091817688,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.828992669255252,
+      "precision_interval": [
+        0.6461673044718349,
+        0.9429619250192725
+      ],
+      "recall": 0.8378799723636434,
+      "recall_interval": [
+        0.7522785904391094,
+        0.8955036808496294
+      ],
+      "f1": 0.8334126284905001,
+      "f1_interval": [
+        0.7131738016180454,
+        0.9051112777000789
+      ]
+    },
+    "migrascope+review": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 245.8,
+      "false_positives": 60.7,
+      "false_negatives": 32.3,
+      "unjudged": 52,
+      "precision_floor": 0.6856454373536613,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.8019457505388727,
+      "precision_interval": [
+        0.6379939285761584,
+        0.9134381560051372
+      ],
+      "recall": 0.8839688742244941,
+      "recall_interval": [
+        0.8054446969262986,
+        0.9266937789076363
+      ],
+      "f1": 0.8409620177444799,
+      "f1_interval": [
+        0.7183550145736549,
+        0.9086256695184795
+      ]
+    },
+    "no-aliases": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 233.0,
+      "false_positives": 64.1,
+      "false_negatives": 45.1,
+      "unjudged": 52,
+      "precision_floor": 0.6673643929249122,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.7841387276819473,
+      "precision_interval": [
+        0.5538416511295149,
+        0.942463638292859
+      ],
+      "recall": 0.8378799723636434,
+      "recall_interval": [
+        0.7522785904391094,
+        0.8955036808496294
+      ],
+      "f1": 0.8101190639305768,
+      "f1_interval": [
+        0.6528818471754468,
+        0.9043058517184475
+      ]
+    },
+    "no-imports": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 222.5,
+      "false_positives": 52.1,
+      "false_negatives": 55.6,
+      "unjudged": 50,
+      "precision_floor": 0.6855140387408645,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.8103662384380546,
+      "precision_interval": [
+        0.616715478582667,
+        0.9398326629453843
+      ],
+      "recall": 0.7999105621497682,
+      "recall_interval": [
+        0.7214772830225517,
+        0.8599213382007008
+      ],
+      "f1": 0.8051044554570344,
+      "f1_interval": [
+        0.6808867743718048,
+        0.8831266253701553
+      ]
+    },
+    "no-schema": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 233.0,
+      "false_positives": 48.1,
+      "false_negatives": 45.1,
+      "unjudged": 52,
+      "precision_floor": 0.6995793091817688,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.828992669255252,
+      "precision_interval": [
+        0.6461673044718349,
+        0.9429619250192725
+      ],
+      "recall": 0.8378799723636434,
+      "recall_interval": [
+        0.7522785904391094,
+        0.8955036808496294
+      ],
+      "f1": 0.8334126284905001,
+      "f1_interval": [
+        0.7131738016180454,
+        0.9051112777000789
+      ]
+    },
+    "no-types": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 78.1,
+      "false_positives": 45.7,
+      "false_negatives": 200.0,
+      "unjudged": 37,
+      "precision_floor": 0.4856698502822655,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.6307397673522283,
+      "precision_interval": [
+        0.47529815324864216,
+        0.8298486380167616
+      ],
+      "recall": 0.28092193538425364,
+      "recall_interval": [
+        0.1875709280539531,
+        0.43134859004308507
+      ],
+      "f1": 0.388715760762013,
+      "f1_interval": [
+        0.2933587143580476,
+        0.5058906528436837
+      ]
+    },
+    "no-constants": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 233.0,
+      "false_positives": 48.1,
+      "false_negatives": 45.1,
+      "unjudged": 50,
+      "precision_floor": 0.7038050950040476,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.828992669255252,
+      "precision_interval": [
+        0.6461673044718349,
+        0.9429619250192725
+      ],
+      "recall": 0.8378799723636434,
+      "recall_interval": [
+        0.7522785904391094,
+        0.8955036808496294
+      ],
+      "f1": 0.8334126284905001,
+      "f1_interval": [
+        0.7131738016180454,
+        0.9051112777000789
+      ]
+    }
+  },
+  "tests": {},
+  "confidence": {
+    "high": {
+      "true_positives": 97.1,
+      "false_positives": 27.5,
+      "precision": 0.7794846293689587
+    },
+    "medium": {
+      "true_positives": 109.9,
+      "false_positives": 4.5,
+      "precision": 0.9605844531503843
+    },
+    "low": {
+      "true_positives": 26.0,
+      "false_positives": 16.1,
+      "precision": 0.6176017492321291
+    }
+  },
+  "breakdown": {
+    "repo": {
+      "saleor/saleor": {
+        "cases": 13,
+        "commits": 13,
+        "true_positives": 85.9,
+        "false_positives": 23.0,
+        "false_negatives": 25.6,
+        "unjudged": 8,
+        "precision_floor": 0.7348056954551127,
+        "cases_with_affected_lines": 12,
+        "migration_recall": 1.0,
+        "precision": 0.7888053221384836,
+        "precision_interval": [
+          0.5834325101656254,
+          0.9407228254908413
+        ],
+        "recall": 0.7700061361182478,
+        "recall_interval": [
+          0.6733094775114772,
+          0.8790053513330923
+        ],
+        "f1": 0.7792923705200645,
+        "f1_interval": [
+          0.6291732698059154,
+          0.8817068976871126
+        ]
+      },
+      "zulip/zulip": {
+        "cases": 17,
+        "commits": 17,
+        "true_positives": 147.2,
+        "false_positives": 25.1,
+        "false_negatives": 19.4,
+        "unjudged": 44,
+        "precision_floor": 0.6805421387821258,
+        "cases_with_affected_lines": 17,
+        "migration_recall": 1.0,
+        "precision": 0.8543923738466586,
+        "precision_interval": [
+          0.6086037735849057,
+          1.0
+        ],
+        "recall": 0.8833133253301321,
+        "recall_interval": [
+          0.7912087912087912,
+          0.9207920792079208
+        ],
+        "f1": 0.8686121812648968,
+        "f1_interval": [
+          0.7014799154334038,
+          0.9422671723556679
+        ]
+      }
+    },
+    "operation": {
+      "DeleteModel": {
+        "cases": 2,
+        "commits": 2,
+        "true_positives": 7.3,
+        "false_positives": 14.0,
+        "false_negatives": 6.3,
+        "unjudged": 4,
+        "precision_floor": 0.28944246737841045,
+        "cases_with_affected_lines": 2,
+        "migration_recall": 1.0,
+        "precision": 0.34382339126350403,
+        "precision_interval": [
+          0.3076923076923077,
+          0.5
+        ],
+        "recall": 0.5366568914956011,
+        "recall_interval": [
+          0.5,
+          0.6666666666666666
+        ],
+        "f1": 0.4191239622101346,
+        "f1_interval": [
+          0.380952380952381,
+          0.5714285714285714
+        ]
+      },
+      "RemoveField": {
+        "cases": 22,
+        "commits": 22,
+        "true_positives": 150.2,
+        "false_positives": 23.1,
+        "false_negatives": 26.0,
+        "unjudged": 2,
+        "precision_floor": 0.8568342910533231,
+        "cases_with_affected_lines": 21,
+        "migration_recall": 1.0,
+        "precision": 0.8667214471950203,
+        "precision_interval": [
+          0.6372218476062036,
+          0.9901960784313726
+        ],
+        "recall": 0.8526991710322481,
+        "recall_interval": [
+          0.7594344873650228,
+          0.8959545777146913
+        ],
+        "f1": 0.8596531316473701,
+        "f1_interval": [
+          0.7059102027933402,
+          0.9324776281298021
+        ]
+      },
+      "RenameField": {
+        "cases": 4,
+        "commits": 4,
+        "true_positives": 59.5,
+        "false_positives": 2.0,
+        "false_negatives": 11.8,
+        "unjudged": 4,
+        "precision_floor": 0.9083794929025409,
+        "cases_with_affected_lines": 4,
+        "migration_recall": 1.0,
+        "precision": 0.9674730754178202,
+        "precision_interval": [
+          0.8888888888888888,
+          1.0
+        ],
+        "recall": 0.8342603587275795,
+        "recall_interval": [
+          0.6854625550660792,
+          0.9795918367346939
+        ],
+        "f1": 0.8959421184745695,
+        "f1_interval": [
+          0.7995889003083247,
+          0.9795918367346939
+        ]
+      },
+      "RenameModel": {
+        "cases": 2,
+        "commits": 2,
+        "true_positives": 16.0,
+        "false_positives": 9.0,
+        "false_negatives": 1.0,
+        "unjudged": 42,
+        "precision_floor": 0.23880597014925373,
+        "cases_with_affected_lines": 2,
+        "migration_recall": 1.0,
+        "precision": 0.64,
+        "precision_interval": [
+          0.5555555555555556,
+          0.6875
+        ],
+        "recall": 0.9411764705882353,
+        "recall_interval": [
+          0.9166666666666666,
+          1.0
+        ],
+        "f1": 0.7619047619047619,
+        "f1_interval": [
+          0.7142857142857143,
+          0.7857142857142857
+        ]
+      }
+    }
+  }
+}

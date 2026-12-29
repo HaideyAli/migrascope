@@ -29,6 +29,14 @@ def is_application_code(path: str) -> bool:
     return parts.suffix in (".py", ".sql") and "migrations" not in parts.parts[:-1]
 
 
+def is_installed(path: str) -> bool:
+    """Code of installed packages, which some projects commit with their virtual environment.
+
+    A copy of Django in the project would also be mistaken for the project's own classes.
+    """
+    return not {"site-packages", "dist-packages", "node_modules"}.isdisjoint(path.split("/"))
+
+
 class ProjectScanner:
     """Scans files of one project on demand. Types always come from the whole project."""
 

@@ -52,6 +52,8 @@ class Target:
     was_required: bool | None = None
     # Django stops tracking the column, but the database still demands a value for it.
     left_required: bool = False
+    # The same set of migrations also creates it, so only new code can be using it.
+    short_lived: bool = False
 
     @property
     def removes_a_name(self) -> bool:
@@ -123,8 +125,8 @@ def trace(
 ) -> list[Target]:
     """Every change that can affect code written for ``before``.
 
-    Changes to tables and columns that these same migrations create are left out: no existing
-    code can be using them.
+    Changes to tables and columns that these same migrations create are left out, unless they
+    take a name away again. New code may have been written while the name existed.
     """
     tables, columns, models, fields = _Names(), _Names(), _Names(), _Names()
     created: set[tuple[str, str]] = set()
@@ -173,12 +175,15 @@ def trace(
                 if change.new_model is not None:
                     models.rename(app, change.model.lower(), change.new_model.lower())
             _add_context(target, before, after)
-            if is_new or change.operation is Operation.ADD_OPTIONAL_COLUMN:
+            if change.operation is Operation.ADD_OPTIONAL_COLUMN:
                 continue
+            if is_new and not target.removes_a_name:
+                continue
+            target.short_lived = is_new
             targets.append(target)
     for target in targets:
         _settle(target, _Renames(tables, columns, models, fields), after)
-    return targets
+    return [target for target in targets if not (target.short_lived and target.reused)]
 
 
 @dataclass(slots=True)

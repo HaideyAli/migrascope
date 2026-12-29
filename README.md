@@ -4,7 +4,7 @@ Migrascope reads the database migrations in a pull request and lists the applica
 
 It covers Python code that uses Django models, Django and PostgreSQL migrations, SQL inside Python strings, and `.sql` files. It only parses text: it never imports or runs your code, and it needs no database.
 
-**Status:** early. There are no accuracy figures yet. A benchmark on real commits from five open-source Django projects is in progress, and its rules are in [METHODOLOGY.md](benchmarks/METHODOLOGY.md). Of the first 30 cases, the author labeled 3 and an AI model labeled 27. No person has checked the AI-made labels yet.
+**Status:** early. See [Accuracy](#accuracy) for what has been measured so far.
 
 ## Example
 
@@ -93,6 +93,27 @@ Severity says how bad the outcome is, and confidence says how sure Migrascope is
 3. Scans the new code against the new schema with the removed names put back and marked as removed. Any use of one of those is code that breaks.
 4. Scans the old code too, to find what fails if the migration runs before the new version is live.
 
+## Accuracy
+
+**Reported bugs.** Migrascope ran once on 17 bugs from 16 open-source projects, where a migration left code behind that a later commit had to fix. It caught **14 of 17**. This is not an estimate of how often it catches bugs in general: the bugs are ones that people described in a searchable way, mostly in small projects.
+
+**Development benchmark.** 30 migrations from Zulip and Saleor, 1,299 labeled lines:
+
+| | Precision | Recall | False positives |
+|---|---|---|---|
+| Keyword search | 21.4% | 89.5% | 916 |
+| Regular expressions | 22.5% | 92.7% | 888 |
+| Migrascope, first run | 82.9% | 83.8% | 48 |
+| Migrascope, after fixing the mistakes found | 96.9% | 89.6% | 8 |
+
+Precision is the share of reported lines that really break. Recall is the share of breaking lines that are reported.
+
+- The last row is measured on the same cases the fixes came from, so expect lower numbers on other projects. Three more projects are held back for a single final test, which has not been run.
+- The author labeled 3 of the cases and an AI model labeled 27. No person has checked the AI-made labels yet.
+- 21 findings in the last row have no label. If all of them were wrong, precision would be 89.6%. For the first run it would be 70.0%, with 52 such findings.
+
+The rules are in [METHODOLOGY.md](benchmarks/METHODOLOGY.md), and the mistakes that remain are in the [error analysis](docs/error-analysis.md).
+
 ## Limitations
 
 - Only Django and PostgreSQL are supported.
@@ -101,6 +122,7 @@ Severity says how bad the outcome is, and confidence says how sure Migrascope is
 - Migrations are only read from folders named `migrations`. SQL migrations kept elsewhere, such as `db/migrate/`, are not seen.
 - Two Django projects in one repository that share app names are treated as one.
 - Templates, JavaScript and API clients are not read.
+- Installed packages inside the project, such as a committed virtual environment, are left out.
 - `RunPython` functions and custom migration operations are not interpreted. The report says so when a migration has one.
 - An empty report is not proof that a migration is safe.
 

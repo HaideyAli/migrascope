@@ -3,7 +3,8 @@
     uv run python -m benchmarks.evaluation
     uv run python -m benchmarks.evaluation --ablations
 
-Writes benchmarks/results/dev.json and dev.md. Only finished cases are used.
+Writes benchmarks/results/dev.json and dev.md. Only finished cases are used. ``--run`` picks
+another name for the files, to keep an earlier version's results.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ablations", action="store_true", help="also switch parts off")
     parser.add_argument("--reuse", action="store_true", help="use the predictions of the last run")
+    parser.add_argument("--run", default="dev", help="name of the result files")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--clones", type=Path, default=ROOT / ".repos")
     options = parser.parse_args()
@@ -41,7 +43,7 @@ def main() -> int:
         return 1
     clones = {r.name: ensure_clone(r, options.clones) for r in load_repos() if r.role == "dev"}
     variants = list(VARIANTS) if options.ablations else ["migrascope"]
-    raw = RESULTS / "raw" / "dev.jsonl"
+    raw = RESULTS / "raw" / f"{options.run}.jsonl"
     if not options.reuse:
         save(list(collect(cases, clones, variants, options.workers)), raw)
     outputs = {output.case: output for output in load(raw)}
@@ -66,8 +68,10 @@ def main() -> int:
     data = build(judged, sampled, tools)
     RESULTS.mkdir(parents=True, exist_ok=True)
     text = to_markdown(data, "Development results")
-    (RESULTS / "dev.json").write_text(json.dumps(data, indent=2) + "\n", "utf-8", newline="\n")
-    (RESULTS / "dev.md").write_text(text, "utf-8", newline="\n")
+    (RESULTS / f"{options.run}.json").write_text(
+        json.dumps(data, indent=2) + "\n", "utf-8", newline="\n"
+    )
+    (RESULTS / f"{options.run}.md").write_text(text, "utf-8", newline="\n")
     print(text)
     return 0
 

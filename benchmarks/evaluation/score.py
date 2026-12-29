@@ -46,6 +46,11 @@ class Score:
         return _ratio(self.true_positives, self.false_positives)
 
     @property
+    def precision_floor(self) -> float | None:
+        """Precision if every prediction nobody labeled is wrong."""
+        return _ratio(self.true_positives, self.false_positives + len(self.unjudged))
+
+    @property
     def recall(self) -> float | None:
         return _ratio(self.true_positives, self.false_negatives)
 

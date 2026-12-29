@@ -270,7 +270,7 @@ order.status = "x"  #: Order.status
 order.customer.email  #: Order.customer Customer.email
 order.customer_id  #: Order.customer
 order.nothing
-order.save(update_fields=["status"])  #: Order.status
+order.save(update_fields=["status"])  #: Order Order.status
 """,
     "first last and create": """
 Order.objects.first().total  #: Order Order.total
@@ -295,7 +295,7 @@ list(Order.objects.all())[0].total  #: Order Order.total
     "related managers": """
 c = Customer.objects.get()  #: Customer
 c.orders.filter(total=1)  #: Order.customer Order.total
-c.orders.first().status  #: Order.customer Order.status
+c.orders.first().status  #: Order Order.customer Order.status
 for o in c.orders.all():  #: Order.customer
     o.tags.filter(label="x")  #: Order.tags Tag.label
 o.invoice.number  #: Invoice.order Invoice.number

@@ -372,3 +372,142 @@ def test_names_cannot_forge_output() -> None:
     assert not any(line.startswith("::stop") for text in outputs for line in text.splitlines())
     [row] = [r for r in outputs[1].splitlines() if "stop-commands" in r]
     assert row.replace("\\|", "").count("|") == 6
+
+
+def lines(report: Report, status: Status, file: str = "shop/views.py") -> list[int]:
+    return [line for path, line in places(report, status) if path == file]
+
+
+VIEW = "from shop.models import Customer, Order\n"
+NO_ORDER = HEAD + TAG + CUSTOMER
+UNTRACKED = "SeparateDatabaseAndState(state_operations=[migrations.{}])"
+
+
+def test_removed_table_is_reported_once_per_statement() -> None:
+    code = VIEW + "Order.objects.filter(\n    total=1,\n    customer__email=2,\n)\n"
+    report = diff("DeleteModel('Order')", both={"shop/views.py": code}, models=NO_ORDER)
+    assert lines(report, Status.BREAKING) == [1, 2]
+
+
+def test_other_models_reaching_a_removed_table_are_still_reported() -> None:
+    code = VIEW + "Customer.objects.filter(purchases__total=1)\n"
+    report = diff("DeleteModel('Order')", both={"shop/views.py": code}, models=NO_ORDER)
+    assert 2 in lines(report, Status.BREAKING)
+
+
+def test_a_class_that_stays_can_be_imported_and_named_in_types() -> None:
+    code = (
+        VIEW + "def f(order: Order):\n    try:\n        order.save()\n"
+        "    except Order.DoesNotExist:\n        Order.objects.count()\n"
+    )
+    kept = diff("DeleteModel('Order')", both={"shop/views.py": code})
+    assert lines(kept, Status.BREAKING) == [4, 6]
+    gone = diff("DeleteModel('Order')", both={"shop/views.py": code}, models=NO_ORDER)
+    assert {1, 2, 5} <= set(lines(gone, Status.BREAKING))
+
+
+def test_running_a_stored_query_needs_the_table() -> None:
+    code = VIEW + "def f():\n    rows = Order.objects.all()\n    return rows.first()\n"
+    report = diff("DeleteModel('Order')", both={"shop/views.py": code})
+    assert lines(report, Status.BREAKING) == [3, 4]
+
+
+def test_definition_left_behind_by_a_state_only_removal_needs_review() -> None:
+    report = diff(UNTRACKED.format("RemoveField('customer', 'email')"))
+    assert lines(report, Status.BREAKING, "shop/models.py") == []
+    assert lines(report, Status.UNRESOLVED, "shop/models.py") == [7]
+
+
+def test_definition_left_behind_by_a_real_removal_is_breaking() -> None:
+    report = diff("RemoveField('customer', 'email')")
+    assert lines(report, Status.BREAKING, "shop/models.py") == [7]
+
+
+def test_table_of_fields_on_a_model() -> None:
+    model = CUSTOMER.rstrip() + "\n    phone = models.TextField(null=True)\n"
+    table = "    kinds = dict(\n        email=str,\n        name=str,\n        phone=str,\n    )\n"
+    initial = INITIAL.replace(
+        "('name', models.TextField(null=True))",
+        "('name', models.TextField(null=True)), ('phone', models.TextField(null=True))",
+    )
+    base = {
+        "shop/models.py": HEAD + TAG + model + table + ORDER,
+        "shop/migrations/0001_initial.py": initial,
+    }
+    after = {
+        **base,
+        "shop/models.py": base["shop/models.py"].replace("    email = models", "    # "),
+    }
+    report = diff("RemoveField('customer', 'email')", old=base, new=after)
+    text = after["shop/models.py"].splitlines()
+    assert lines(report, Status.BREAKING, "shop/models.py") == [
+        text.index("        email=str,") + 1
+    ]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f():\n    names = ['email', 'name']\n    return Customer.objects.values(*names)\n",
+        "def f():\n    data = {\n     'email': 1}\n    Customer.objects.create(**data)\n",
+        "def f():\n    data = {'email': 1}\n    return Customer.objects.filter(**data)\n",
+    ],
+)
+def test_field_names_kept_in_a_local_variable(code: str) -> None:
+    report = diff("RemoveField('customer', 'email')", both={"shop/views.py": VIEW + code})
+    found = lines(report, Status.BREAKING) + lines(report, Status.UNRESOLVED)
+    written = next(i for i, text in enumerate((VIEW + code).splitlines(), 1) if "'email'" in text)
+    assert written in found
+
+
+def test_field_names_in_an_imported_list_are_reported_where_they_are_written() -> None:
+    both = {
+        "shop/names.py": "NAMES = [\n    'name',\n    'email',\n]\n",
+        "shop/views.py": "from shop.names import NAMES\n"
+        + VIEW
+        + "Customer.objects.only(*NAMES)\n",
+    }
+    report = diff("RemoveField('customer', 'email')", both=both)
+    assert lines(report, Status.BREAKING, "shop/names.py") == [3]
+    assert lines(report, Status.BREAKING) == [3]
+
+
+@pytest.mark.parametrize(("model", "expected"), [("order", [4, 5]), ("tag", [])])
+def test_condition_belongs_to_the_query_it_is_passed_to(model: str, expected: list[int]) -> None:
+    field = "    total = models.IntegerField()\n"
+    column = "('total', models.IntegerField())"
+    base = {
+        "shop/models.py": HEAD + TAG.rstrip() + "\n" + field + "\n" + CUSTOMER + ORDER,
+        "shop/migrations/0001_initial.py": INITIAL.replace(
+            "('label', models.TextField())", f"('label', models.TextField()), {column}"
+        ),
+    }
+    code = "from django.db.models import Q\nfrom shop.models import Order, Tag\n" + (
+        "def f():\n    limits = Q(total=1)\n    limits &= Q(total=2)\n"
+        "    return Order.objects.filter(limits)\n"
+    )
+    report = diff(
+        f"RemoveField('{model}', 'total')", both={"shop/views.py": code}, old=base, new=base
+    )
+    assert lines(report, Status.BREAKING) == expected
+    assert lines(report, Status.UNRESOLVED) == []
+
+
+def test_installed_packages_are_not_the_projects_code() -> None:
+    django = "venv/Lib/site-packages/django/db/models/"
+    both = {
+        django + "__init__.py": "from django.db.models.base import Model\n",
+        django + "base.py": "class Model:\n    pass\n",
+        "shop/views.py": VIEW + "Customer.objects.get(email=1)\n",
+    }
+    report = diff("RemoveField('customer', 'email')", both=both)
+    assert lines(report, Status.BREAKING) == [2]
+    assert any("2 files of installed packages" in p.reason for p in report.unread_code)
+
+
+def test_field_added_and_removed_by_the_same_change() -> None:
+    code = {"shop/views.py": VIEW + "Customer.objects.filter(phone=1)\n"}
+    add = "AddField('customer', 'phone', models.TextField(null=True))"
+    report = diff(add, "RemoveField('customer', 'phone')", new=code)
+    assert lines(report, Status.BREAKING) == [2]
+    assert not diff(add, "RemoveField('customer', 'phone')").changes

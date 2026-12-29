@@ -78,6 +78,7 @@ def summarize(judged: Sequence[Judged], tool: str, *, tests: bool = False) -> di
         "false_positives": round(overall.false_positives, 1),
         "false_negatives": round(overall.false_negatives, 1),
         "unjudged": len(overall.unjudged),
+        "precision_floor": overall.precision_floor,
         "cases_with_affected_lines": len(affected),
         "migration_recall": (
             sum(s.true_positives > 0 for s in affected) / len(affected) if affected else None
@@ -167,13 +168,15 @@ def to_markdown(data: Mapping[str, Any], title: str) -> str:
 
 def _table(rows: Mapping[str, Mapping[str, Any]]) -> list[str]:
     lines = [
-        "| | Precision | Recall | F1 | False positives | Migration recall | Unjudged |",
-        "|---|---|---|---|---|---|---|",
+        "| | Precision | Recall | F1 | False positives | Migration recall "
+        "| Unjudged | Precision if unjudged are wrong |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for name, row in rows.items():
         cells = [_range(row, m) for m in ("precision", "recall", "f1")]
         cells += [str(row["false_positives"]), _percent(row["migration_recall"])]
-        lines.append(f"| {name} | {' | '.join(cells)} | {row['unjudged']} |")
+        cells += [str(row["unjudged"]), _percent(row["precision_floor"])]
+        lines.append(f"| {name} | {' | '.join(cells)} |")
     return lines
 
 

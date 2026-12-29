@@ -34,12 +34,18 @@ from migrascope.core.types import (
     Reference,
     ReferenceKind,
     SchemaChange,
+    Scope,
     Unresolved,
 )
 from migrascope.graph.graph import DependencyGraph
 from migrascope.scanners.python.models import ModelField, ModelIndex, ModelInfo
 from migrascope.scanners.python.project import Symbol
-from migrascope.scanners.scan import ProjectScan, ProjectScanner, is_application_code
+from migrascope.scanners.scan import (
+    ProjectScan,
+    ProjectScanner,
+    is_application_code,
+    is_installed,
+)
 from migrascope.schema.registry import Registry
 from migrascope.schema.state import Column, Database, ProjectState, Table
 
@@ -121,6 +127,8 @@ class Report:
 
 def compare(base: Mapping[str, bytes], head: Mapping[str, bytes], config: Config) -> Report:
     """Analyze the migrations that ``head`` adds to ``base``."""
+    installed = [path for path in head if is_installed(path)]
+    base, head = _own(base), _own(head)
     old, new = Registry(base), Registry(head)
     known = set(old.versions)
     added = [path for path in new.versions if path not in known]
@@ -147,18 +155,21 @@ def compare(base: Mapping[str, bytes], head: Mapping[str, bytes], config: Config
     report.unread_migrations += [
         problem for problem in new.problems if problem.location.file not in base
     ]
-    return report
+    return _mention_installed(report, installed)
 
 
 def check_migration(files: Mapping[str, bytes], path: str, config: Config) -> Report:
     """Analyze one migration against the code next to it."""
+    installed = [name for name in files if is_installed(name)]
+    files = _own(files)
     registry = Registry(files)
     if path in registry.versions:
         position = registry.versions.index(path)
         before = registry.snapshot(registry.versions[position - 1]) if position else ProjectState()
     else:
         before = registry.snapshot()
-    return _Analysis(None, files, before, [path], registry, config).run()
+    report = _Analysis(None, files, before, [path], registry, config).run()
+    return _mention_installed(report, installed)
 
 
 def check_added(
@@ -168,11 +179,25 @@ def check_added(
     features: Features = ALL_FEATURES,
 ) -> Report:
     """Analyze new migrations against code that was not changed for them."""
+    installed = [name for name in files if is_installed(name)]
+    files = _own(files)
     before = Registry(files).snapshot()
     combined = {**files, **migrations}
     registry = Registry(combined)
     added = [path for path in registry.versions if path in migrations]
-    return _Analysis(None, combined, before, added, registry, config, features).run()
+    report = _Analysis(None, combined, before, added, registry, config, features).run()
+    return _mention_installed(report, installed)
+
+
+def _own(files: Mapping[str, bytes]) -> Mapping[str, bytes]:
+    return {path: source for path, source in files.items() if not is_installed(path)}
+
+
+def _mention_installed(report: Report, installed: list[str]) -> Report:
+    if installed:
+        reason = f"{len(installed)} files of installed packages were not analyzed"
+        report.unread_code.append(Unresolved(location=Location(installed[0], 1), reason=reason))
+    return report
 
 
 _MIGRATION_CLASS = re.compile(rb"^class Migration\([^)]*Migration\)", re.MULTILINE)
@@ -236,6 +261,8 @@ class _Analysis:
                 repeated = finding.reference is not None and key in seen
                 findings.append(replace(finding, repeated=repeated) if repeated else finding)
             seen |= {(target.label, f.location, f.status) for f in findings}
+            if target.short_lived and not findings:
+                continue
             self.report.changes.append(
                 ChangeReport(
                     label=target.label,
@@ -286,6 +313,7 @@ class _Analysis:
                 known or ModelInfo(key=key, name=name, symbol=Symbol(name), table=table)
             )
             kept.append(key)
+        self.gone_models = set(kept)
         for key in kept:
             for item in self._old_fields(key, old).values():
                 index.keep_field(key, item)
@@ -416,6 +444,11 @@ class _Analysis:
     def _judge(self, target: Target, head: ProjectScan, base: ProjectScan) -> list[Finding]:
         in_head = [r for r in head.references if target.is_used_by(r)]
         in_base = [r for r in base.references if target.is_used_by(r)]
+        if target.short_lived:
+            in_head = [r for r in in_head if r.table != ANY_TABLE]
+        if target.removes_a_name and not target.is_column:
+            defined = any(key not in self.gone_models for key in target.model_keys[:1])
+            in_head, in_base = _once(in_head, defined), _once(in_base, defined)
         if target.removes_a_name:
             findings = [self._breaking(target, reference) for reference in in_head]
             findings += self._left_required(target, head)
@@ -545,6 +578,9 @@ class _Analysis:
         if reference.table == ANY_TABLE:
             message = f"may use {target.label}, but the type of this value is unknown"
             return self._finding(target, Status.UNRESOLVED, reference, message)
+        if reference.access is Access.DEFINE and target.change.scope is Scope.STATE:
+            message = f"still defines {target.label}, although Django no longer tracks it"
+            return self._finding(target, Status.UNRESOLVED, reference, message)
         if target.reused:
             message = f"uses {kind} {name}, a name that stands for something else afterwards"
             return self._finding(target, Status.UNRESOLVED, reference, message)
@@ -670,6 +706,41 @@ class _Analysis:
         return tuple(
             node.name for node, _ in sorted(reached.items(), key=lambda i: (i[1], str(i[0])))
         )
+
+
+# Naming a model this way works for as long as its class is defined, with or without a table.
+_NEEDS_ONLY_THE_CLASS = {"imported model", "type annotation", "exception class"}
+
+
+def _once(references: list[Reference], class_defined: bool) -> list[Reference]:
+    """Uses of a table that goes away, without repeating what the same statement already says.
+
+    ``Model.objects.filter(a=1, b=2)`` breaks once, not once for every field it names. The same
+    goes for a class body: the class is what has to change.
+    """
+
+    def names_table(r: Reference) -> bool:
+        return r.field is None and r.resolution != "runs a query"
+
+    if class_defined:
+        references = [r for r in references if r.resolution not in _NEEDS_ONLY_THE_CLASS]
+    named = {(r.location.file, r.statement) for r in references if names_table(r) and r.statement}
+    classes = {
+        (r.location.file, (r.model or "").partition(".")[2])
+        for r in references
+        if r.access is Access.DEFINE and names_table(r)
+    }
+    return [
+        r
+        for r in references
+        if r.kind is ReferenceKind.SQL
+        or names_table(r)
+        or not (
+            r.access is Access.DEFINE
+            or (r.location.file, r.statement) in named
+            or (r.location.file, (r.symbol or "").partition(".")[0]) in classes
+        )
+    ]
 
 
 class _Remaining:
