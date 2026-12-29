@@ -101,7 +101,7 @@ Application code is labeled first. Test files are labeled only if there is time,
 
 If a case has more than 100 application candidates, a random sample of 100 is labeled. The seed is derived from the case ID. Lines the historical commit changed and lines it did not are sampled separately, half each where both have enough. Each label then counts for as many candidates as it represents. Results state how many cases were sampled.
 
-After a case is labeled, each tool's findings outside its candidate pool are shown for judging, without saying which tool made them, and their number is reported.
+After a case is labeled, each tool's findings outside its candidate pool are shown for judging, without saying which tool made them, and their number is reported. For the development results this has not been done yet, so those findings are unjudged.
 
 If a second person labels some of the same cases, without seeing the first answers, agreement is reported as a percentage and as Cohen's kappa. No second person has done so yet.
 
