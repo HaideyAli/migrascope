@@ -22,6 +22,7 @@ from benchmarks.labeling.candidates import pool, sample
 from benchmarks.labeling.order import in_order
 from benchmarks.labeling.store import GROUND_TRUTH, Store
 from benchmarks.mining.clone import ensure_clone, load_repos
+from benchmarks.mining.rules import is_test_file
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "benchmarks/results"
@@ -51,7 +52,7 @@ def main() -> int:
     judged, sampled = [], 0
     for case in cases:
         unsampled = left_out(case, clones[case.repo])
-        sampled += bool(unsampled)
+        sampled += any(not is_test_file(file) for file, _ in unsampled)
         output = outputs[case.id]
         judged.append(
             Judged(

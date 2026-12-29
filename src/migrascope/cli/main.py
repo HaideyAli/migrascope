@@ -20,7 +20,7 @@ from migrascope.core.git import GitError, merge_base, read_commit, read_director
 from migrascope.migrations.django import parse_django
 from migrascope.migrations.sql import parse_sql
 from migrascope.reports.render import to_annotations, to_json, to_markdown, to_text
-from migrascope.scanners.scan import ProjectScan, is_application_code, scan_project
+from migrascope.scanners.scan import ProjectScan, is_application_code, is_installed, scan_project
 from migrascope.schema.registry import Registry
 
 
@@ -146,6 +146,8 @@ def _analyze(options: argparse.Namespace) -> int:
         name = path.resolve().relative_to(root).as_posix()
     except ValueError:
         raise UsageError(f"{migration} is outside the project {root}") from None
+    if is_installed(name):
+        raise UsageError(f"{migration} belongs to an installed package, which is not analyzed")
     files[name] = source
     return _report(check_migration(files, name, config), files, config, options)
 

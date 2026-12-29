@@ -4,6 +4,7 @@ import pytest
 
 from migrascope.analysis.engine import Report, check_migration, compare
 from migrascope.config import Config, Status
+from migrascope.core.types import Location, Unresolved
 from migrascope.reports.render import to_annotations, to_json, to_markdown, to_text
 
 MODELS = """from django.db import models
@@ -511,3 +512,168 @@ def test_field_added_and_removed_by_the_same_change() -> None:
     report = diff(add, "RemoveField('customer', 'phone')", new=code)
     assert lines(report, Status.BREAKING) == [2]
     assert not diff(add, "RemoveField('customer', 'phone')").changes
+
+
+EMAIL_GONE = MODELS.replace("    email = models.EmailField()\n", "")
+REMOVE_EMAIL = "RemoveField('customer', 'email')"
+
+
+def check(code: str, *operations: str, models: str = MODELS) -> Report:
+    files = {**BASE, "shop/models.py": models, "shop/views.py": code}
+    files[NEW] = migration(*operations, after="0001_initial")
+    return check_migration(encode(files), NEW, Config())
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    data = {}\n    data['email'] = x\n    return Customer.objects.filter(**data)\n",
+        "    data = {'name': x}\n    data['email'] = x\n    Customer.objects.create(**data)\n",
+        "    names = ['name']\n    names.append('email')\n    Customer.objects.values(*names)\n",
+        "    data = {}\n    data.update({'email': x})\n    Customer.objects.filter(**data)\n",
+    ],
+)
+def test_names_added_to_a_variable_later(body: str) -> None:
+    code = VIEW + "def f(x):\n" + body
+    report = check(code, REMOVE_EMAIL, models=EMAIL_GONE)
+    written = next(i for i, text in enumerate(code.splitlines(), 1) if "'email'" in text)
+    assert lines(report, Status.BREAKING) == [written]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    data = {}\n    for k in ('email', 'name'):\n        data[k] = 1\n"
+        "    Customer.objects.filter(**data)\n",
+        "    if x is None:\n        x = {}\n    Customer.objects.filter(**x)  # email\n",
+        "    data = {}\n    fill(data, 'email')\n    Customer.objects.filter(**data)\n",
+        "    data = {}\n    data.update(x)\n    Customer.objects.filter(**data)  # email\n",
+        "    names = []\n    names.extend(x)\n    Customer.objects.values(*names)  # email\n",
+    ],
+)
+def test_names_that_cannot_be_followed_are_mentioned(body: str) -> None:
+    report = check(VIEW + "def f(x):\n" + body, REMOVE_EMAIL, models=EMAIL_GONE)
+    assert report.unread_code
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        "Tag.objects.filter(c)\n    return qs.filter(c)",
+        "Tag.objects.filter(c)\n    return only(c)",
+        "Tag.objects.filter(c)\n    c = narrow(c)\n    return Tag.objects.filter(c)",
+        "Tag.objects.filter(c)\n    d = c\n    return Order.objects.filter(d)",
+        "Tag.objects.filter(c)\n    return Order.objects.aggregate(n=Count('id', filter=c))",
+    ],
+)
+def test_condition_that_may_reach_another_query(use: str) -> None:
+    tag = TAG.rstrip() + "\n    total = models.IntegerField()\n\n"
+    column = "('label', models.TextField()), ('total', models.IntegerField())"
+    files = {
+        **BASE,
+        "shop/models.py": HEAD + tag + CUSTOMER + ORDER,
+        "shop/migrations/0001_initial.py": INITIAL.replace("('label', models.TextField())", column),
+        "shop/views.py": "from django.db.models import Count, Q\n"
+        "from shop.models import Order, Tag\n"
+        f"def f(qs):\n    c = Q(total=1)\n    {use}\n",
+        NEW: migration("RemoveField('order', 'total')", after="0001_initial"),
+    }
+    report = check_migration(encode(files), NEW, Config())
+    assert 4 in lines(report, Status.BREAKING) + lines(report, Status.UNRESOLVED)
+
+
+def test_joined_conditions_still_belong_to_one_query() -> None:
+    code = (
+        "from functools import reduce\nfrom operator import or_\n"
+        "from django.db.models import Q\nfrom shop.models import Customer, Order\n"
+        "def f(rows):\n    c = Q(email=1)\n    c = reduce(or_, [Q(name=r) for r in rows], c)\n"
+        "    return Customer.objects.filter(c)\n"
+    )
+    models = MODELS.replace("total = models.IntegerField()", "email = models.IntegerField()")
+    initial = INITIAL.replace(
+        "('total', models.IntegerField())", "('email', models.IntegerField())"
+    )
+    base = {"shop/models.py": models, "shop/migrations/0001_initial.py": initial}
+    both = {"shop/views.py": code}
+    other = diff("RemoveField('order', 'email')", old=base, new=base, both=both)
+    assert lines(other, Status.BREAKING) == []
+    own = diff("RemoveField('customer', 'email')", old=base, new=base, both=both)
+    assert lines(own, Status.BREAKING) == [6]
+
+
+def test_query_filtered_by_itself_does_not_hide_the_file() -> None:
+    code = (
+        "from django.db.models import Q\n"
+        + VIEW
+        + (
+            "def f(rows):\n    rows = rows.search(Q(email=1)).exclude(Q(pk__in=rows))\n"
+            "    return rows\n"
+            "def g():\n    return Customer.objects.filter(email=2)\n"
+        )
+    )
+    assert 7 in lines(check(code, REMOVE_EMAIL), Status.BREAKING)
+
+
+def test_a_file_that_could_not_be_analyzed_is_not_safe() -> None:
+    report = Report(migrations=[])
+    assert report.verdict == "ok"
+    place = Location("a.py", 1)
+    report.unread_code.append(
+        Unresolved(location=place, reason="internal error, file not analyzed")
+    )
+    assert report.verdict == "needs_review"
+
+
+def test_two_queries_in_one_statement_are_two_findings() -> None:
+    code = VIEW + (
+        "def f(r):\n    return render(r, 't', {\n        'all': Order.objects.all(),\n"
+        "        'vip': Customer.objects.filter(purchases__total__gt=1),\n    })\n"
+    )
+    report = diff("DeleteModel('Order')", both={"shop/views.py": code}, models=NO_ORDER)
+    assert lines(report, Status.BREAKING) == [1, 4, 5]
+
+
+def test_a_line_that_is_still_there_is_not_resolved() -> None:
+    old = VIEW + "def f(o: Order):\n    g(\n        1,\n        o.total,\n    )\n"
+    new = old.replace("        1,", "        Order,")
+    report = diff("DeleteModel('Order')", old={"shop/views.py": old}, new={"shop/views.py": new})
+    assert 5 not in lines(report, Status.RESOLVED)
+
+
+def test_possible_use_of_a_field_that_was_only_there_briefly() -> None:
+    code = VIEW + "def f(c):\n    return c.phone\n"
+    add = "AddField('customer', 'phone', models.TextField(null=True))"
+    rename = "RenameField('customer', 'phone', 'mobile')"
+    models = MODELS.replace("    name =", "    mobile = models.TextField(null=True)\n    name =")
+    report = diff(add, rename, new={"shop/views.py": code}, models=models)
+    assert lines(report, Status.UNRESOLVED) == [3]
+
+
+@pytest.mark.parametrize(
+    ("sql", "code"),
+    [
+        ("DROP TABLE shop_order", "Order.objects.count()"),
+        ("ALTER TABLE shop_order RENAME TO shop_purchase", "Order.objects.count()"),
+        ("ALTER TABLE shop_order DROP COLUMN customer_id", "Order.objects.get().customer"),
+        ("ALTER TABLE shop_order DROP COLUMN customer_id", "Customer.objects.get().purchases"),
+    ],
+)
+def test_raw_sql_changes_are_matched_with_the_models_behind_them(sql: str, code: str) -> None:
+    report = check(f"from shop.models import *\n{code}\n", f"RunSQL('{sql}')")
+    assert lines(report, Status.BREAKING) == [2]
+
+
+@pytest.mark.parametrize("path", ["shop/legacy/names.py", "shop/migrations/names.py"])
+def test_nothing_is_reported_in_files_that_are_not_checked(path: str) -> None:
+    module = path.removesuffix(".py").replace("/", ".")
+    files = {
+        **BASE,
+        path: "NAMES = ['email']\n",
+        "shop/legacy/__init__.py": "",
+        "shop/views.py": f"from {module} import NAMES\n{VIEW}"
+        "Customer.objects.only(*NAMES)  # email\n",
+        NEW: migration(REMOVE_EMAIL, after="0001_initial"),
+    }
+    report = check_migration(encode(files), NEW, Config(ignore=("shop/legacy/*",)))
+    assert lines(report, Status.BREAKING) == [3]
+    assert lines(report, Status.BREAKING, path) == []

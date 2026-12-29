@@ -3,7 +3,8 @@
     uv run python -m benchmarks.bugs --confirm    check each bug yourself, before any result
     uv run python -m benchmarks.bugs              run the tool on the confirmed bugs, once
 
-The first run is the published one, so it is never overwritten.
+The first run is the published one, so it is never overwritten. ``--again`` checks the current
+version and writes its result to a separate file.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LIST = ROOT / "benchmarks/datasets/reported_bugs.jsonl"
 CONFIRMED = ROOT / "benchmarks/datasets/reported_bugs_confirmed.json"
 RESULTS = ROOT / "benchmarks/results/reported_bugs.json"
+CURRENT = ROOT / "benchmarks/results/reported_bugs_current.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +119,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--confirm", action="store_true")
+    parser.add_argument("--again", action="store_true")
     parser.add_argument("--clones", type=Path, default=ROOT / ".repos")
     options = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
@@ -133,7 +136,10 @@ def main() -> int:
     if left:
         print(f"{len(left)} of {len(bugs)} bugs still need: python -m benchmarks.bugs --confirm")
         return 1
-    if RESULTS.is_file():
+    if options.again and not RESULTS.is_file():
+        print("There is no first run yet.")
+        return 1
+    if RESULTS.is_file() and not options.again:
         print(f"Already run. The first result stands: {RESULTS.relative_to(ROOT).as_posix()}")
         return 1
     results = []
@@ -143,8 +149,9 @@ def main() -> int:
             print(f"{bug.id}: {results[-1]['outcome']}", flush=True)
     caught = sum(result["outcome"] == "caught" for result in results)
     data = {"list_sha256": digest(), "bugs": len(results), "caught": caught, "results": results}
-    RESULTS.parent.mkdir(parents=True, exist_ok=True)
-    RESULTS.write_text(json.dumps(data, indent=2) + "\n", "utf-8", newline="\n")
+    output = CURRENT if options.again else RESULTS
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(data, indent=2) + "\n", "utf-8", newline="\n")
     print(f"Caught {caught} of {len(results)}.")
     return 0
 

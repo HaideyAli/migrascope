@@ -158,7 +158,7 @@ def to_markdown(data: Mapping[str, Any], title: str) -> str:
         cells = (level, row["true_positives"], row["false_positives"], _percent(row["precision"]))
         lines.append("| {} | {} | {} | {} |".format(*cells))
     for kind, rows in data["breakdown"].items():
-        lines += ["", f"## Migrascope by {kind}", "", *_table(rows)]
+        lines += ["", f"## Migrascope by {kind}", "", *_table(rows, cases=True)]
     lines += [
         "",
         f"Migrascope could not read {data['unread_places']} places in the files it scanned.",
@@ -166,7 +166,7 @@ def to_markdown(data: Mapping[str, Any], title: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _table(rows: Mapping[str, Mapping[str, Any]]) -> list[str]:
+def _table(rows: Mapping[str, Mapping[str, Any]], *, cases: bool = False) -> list[str]:
     lines = [
         "| | Precision | Recall | F1 | False positives | Migration recall "
         "| Unjudged | Precision if unjudged are wrong |",
@@ -176,7 +176,8 @@ def _table(rows: Mapping[str, Mapping[str, Any]]) -> list[str]:
         cells = [_range(row, m) for m in ("precision", "recall", "f1")]
         cells += [str(row["false_positives"]), _percent(row["migration_recall"])]
         cells += [str(row["unjudged"]), _percent(row["precision_floor"])]
-        lines.append(f"| {name} | {' | '.join(cells)} |")
+        label = f"{name} ({row['cases']} cases)" if cases else name
+        lines.append(f"| {label} | {' | '.join(cells)} |")
     return lines
 
 

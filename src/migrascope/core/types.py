@@ -108,8 +108,9 @@ class Reference:
     field: str | None = None
     # For code that adds a row: the columns it names, or "*" for an INSERT without a list.
     inserts: tuple[str, ...] | None = None
-    # First line of the Python statement this is part of.
-    statement: int | None = None
+    # Where the Python expressions around this start. Two references that share one belong to
+    # the same query.
+    expressions: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -185,6 +185,10 @@ _COPIES = {
     "copy",
 }
 _BUILTINS = {"int", "str", "bool", "float", "bytes", "dict", "list", "set", "tuple", "None"}
+_ONLY_READS = {
+    "len", "list", "tuple", "set", "dict", "sorted", "print", "str", "repr", "bool", "any", "all",
+    "enumerate", "zip", "isinstance", "min", "max", "iter", "reversed",
+}  # fmt: skip
 _LITERALS = {"list", "tuple", "set", "dictionary", "string", "concatenated_string"}
 _DEPTH = 12
 _CONFIDENCE = (Confidence.LOW, Confidence.MEDIUM, Confidence.HIGH)
@@ -526,7 +530,7 @@ class _Visitor:
                     symbol=".".join(self.symbols) or None if self.place is None else None,
                     model=f"{owner.key[0]}.{owner.name}",
                     field=item.name if item is not None else None,
-                    statement=_statement(node) if self.place is None else None,
+                    expressions=_expressions(node) if self.place is None else (),
                 )
             )
 
@@ -1268,10 +1272,11 @@ class _Visitor:
                 known = self.module.constants.string(argument)
                 if known is not None:
                     found.append((argument, known.value))
-        for value in args.splats:
-            value = self._follow(value)
-            for pair in children(value) if value.type == "dictionary" else ():
-                key_node = pair.child_by_field_name("key")
+        for source in args.splats:
+            value = self._follow(source)
+            pairs = children(value) if value.type == "dictionary" else []
+            keys = [pair.child_by_field_name("key") for pair in pairs]
+            for key_node in (*keys, *self._added_to(source)[0]):
                 known = self.module.constants.string(key_node)
                 if key_node is not None and known is not None:
                     found.append((key_node, known.value))
@@ -1662,15 +1667,63 @@ class _Visitor:
 
     def _keyword_splats(self, node: Node, name: str, args: Arguments, access: Access) -> None:
         """filter(**{"total": 1})"""
-        for value in args.splats:
-            value = self._follow(value)
+        for source in args.splats:
+            value = self._follow(source)
             keys = [pair.child_by_field_name("key") for pair in children(value)]
-            if value.type != "dictionary" or not all(keys):
+            added, all_known = self._added_to(source)
+            if value.type != "dictionary" or not all(keys) or not all_known:
                 self._cannot(node, f"{name}() takes field names from a variable", name)
+            if value.type != "dictionary":
+                keys = []
+            for key in (*keys, *added):
+                if key is not None:
+                    self._field_names(key, "keyword argument", access, missing=True)
+
+    def _added_to(self, node: Node) -> tuple[list[Node], bool]:
+        """What is put into a list or dictionary after it is created.
+
+        The second value is false if something else may have been added as well.
+        """
+        if node.type != "identifier":
+            return [], True
+        name, scope = text(node), node
+        while scope.parent is not None and scope.type != "function_definition":
+            scope = scope.parent
+        given = scope.child_by_field_name("parameters")
+        all_known = given is None or not any(
+            part.type == "identifier" and text(part) == name for part in walk(given)
+        )
+        added: list[Node] = []
+        for part in walk(scope):
+            if part.type != "identifier" or text(part) != name or part.parent is None:
                 continue
-            for key in keys:
-                assert key is not None
-                self._field_names(key, "keyword argument", access, missing=True)
+            parent, around = part.parent, part.parent.parent
+            if parent.type == "subscript" and around is not None:
+                key = parent.child_by_field_name("subscript")
+                stored = around.type in ("assignment", "augmented_assignment")
+                if stored and around.child_by_field_name("left") == parent and key is not None:
+                    added.append(key)
+            elif parent.type == "attribute" and around is not None and around.type == "call":
+                if parent.child_by_field_name("object") != part:
+                    continue
+                method, args = _last_name(parent), arguments(around)
+                if method in ("append", "add", "setdefault"):
+                    added += args.positional[:1]
+                elif method == "insert":
+                    added += args.positional[1:2]
+                elif method in ("update", "extend"):
+                    literal = [a for a in args.positional if a.type in _LITERALS]
+                    added += literal
+                    if len(literal) < len(args.positional) or args.keyword or args.has_splat:
+                        all_known = False
+            elif (
+                # A function that is given the variable can add to it.
+                parent.type == "argument_list"
+                and part != node
+                and _called(around) not in _ONLY_READS
+            ):
+                all_known = False
+        return added, all_known
 
     def _keyword_field(self, node: Node, key: str, access: Access, resolution: str) -> None:
         value = arguments(node).keyword[key]
@@ -1685,7 +1738,7 @@ class _Visitor:
 
     def _condition(self, node: Node, args: Arguments) -> Types:
         """Q(...) and When(...), whose keywords are lookups on the surrounding query."""
-        later = [] if self.context else self._later_queries(node)
+        later, all_known = ([], True) if self.context else self._later_queries(node)
         for key, value in args.keyword.items():
             if key in ("then", "_connector", "_negated"):
                 continue
@@ -1693,14 +1746,14 @@ class _Visitor:
             if label is None:
                 continue
             fits = [entry for entry in later if self._resolves(entry[0], key)]
+            if not self.context and not (fits and all_known):
+                self._loose_lookup(label, key)
             if self.context or fits:
                 if fits:
                     self.context.append(fits)
                 self._lookup_path(label, key, Access.READ, "Q() condition", missing=True)
                 if fits:
                     self.context.pop()
-            else:
-                self._loose_lookup(label, key)
         if args.has_splat:
             self._cannot(
                 node,
@@ -1710,8 +1763,13 @@ class _Visitor:
         self._visit_arguments(args)
         return UNKNOWN
 
-    def _later_queries(self, node: Node) -> list[tuple[ModelKey, Certainty, frozenset[str]]]:
-        """The models queried with the variable that a condition is stored in."""
+    def _later_queries(
+        self, node: Node
+    ) -> tuple[list[tuple[ModelKey, Certainty, frozenset[str]]], bool]:
+        """The models queried with the variable that a condition is stored in.
+
+        The second value is false if the variable may reach other queries as well.
+        """
         statement: Node | None = node
         while statement is not None and statement.type not in (
             "assignment", "augmented_assignment", "block", "module",
@@ -1719,25 +1777,29 @@ class _Visitor:
             statement = statement.parent
         left = statement.child_by_field_name("left") if statement is not None else None
         if statement is None or left is None or left.type != "identifier":
-            return []
+            return [], False
+        # The query can contain the statement itself, as in rows = rows.filter(Q(...)).
+        if statement.id in self._following:
+            return [], False
         name, scope = text(left), statement
         while scope.parent is not None and scope.type != "function_definition":
             scope = scope.parent
+        # Other files can import what a module defines.
+        all_known = scope.type == "function_definition"
         models: dict[ModelKey, None] = {}
-        for call in walk(scope):
-            function = call.child_by_field_name("function") if call.type == "call" else None
-            if function is None or function.type != "attribute":
+        self._following.add(statement.id)
+        for part in walk(scope):
+            if part.type != "identifier" or text(part) != name or _is_label(part):
                 continue
-            method = function.child_by_field_name("attribute")
-            if method is None or text(method) not in _LOOKUP_METHODS:
+            owner = _condition_goes_to(part, name)
+            if owner is None:
                 continue
-            given = [part for value in arguments(call).positional for part in walk(value)]
-            if not any(part.type == "identifier" and text(part) == name for part in given):
-                continue
-            for owner in self._quiet(function.child_by_field_name("object")):
-                if isinstance(owner, Query):
-                    models[owner.model] = None
-        return [(model, Certainty.INFERRED, frozenset()) for model in models]
+            types = self._quiet(owner) if owner is not part else UNKNOWN
+            models |= {t.model: None for t in types if isinstance(t, Query)}
+            if not types or not all(isinstance(t, Query) for t in types):
+                all_known = False
+        self._following.discard(statement.id)
+        return [(model, Certainty.INFERRED, frozenset()) for model in models], all_known
 
     def _loose_lookup(self, node: Node, path: str) -> None:
         """A Q object built away from its query: try the models this file mentions."""
@@ -1858,7 +1920,11 @@ class _Visitor:
                 self.place = None
         elif local is not node and local.type in _LITERALS and local.id not in self._following:
             self._following.add(local.id)
-            self._field_names(local, resolution, access, missing=missing)
+            added, all_known = self._added_to(node)
+            for part in (local, *added):
+                self._field_names(part, resolution, access, missing=missing)
+            if not all_known:
+                self._cannot(node, "field name is computed", "lookup")
             self._following.discard(local.id)
         elif node.type in ("string", "concatenated_string"):
             value = self.module.constants.string(node)
@@ -1877,6 +1943,8 @@ class _Visitor:
                 key = pair.child_by_field_name("key")
                 if key is not None:
                     self._field_names(key, resolution, access)
+                elif missing:
+                    self._cannot(node, "field name is computed", "lookup")
         elif missing and node.type in ("identifier", "attribute", "subscript"):
             if not self._quiet(node):
                 self._cannot(node, "field name is computed", "lookup")
@@ -2217,11 +2285,75 @@ class _Visitor:
         return symbol is None or symbol.node is None
 
 
-def _statement(node: Node) -> int:
-    """First line of the statement around a node."""
+def _expressions(node: Node) -> tuple[int, ...]:
+    """Where the attribute chain or call that a node belongs to starts.
+
+    ``total`` in ``Order.objects.filter(Q(total=1))`` belongs to the chain starting at ``Order``.
+    """
+    parent = node.parent
+    if parent is not None and parent.type == "attribute" and _is_label(node):
+        return (parent.start_byte,)
+    starts = [node.start_byte]
+    if node.type == "attribute":
+        return tuple(starts)
     while node.parent is not None and node.parent.type not in ("block", "module"):
         node = node.parent
-    return line(node)
+        if node.type != "call":
+            continue
+        starts.append(node.start_byte)
+        # Q(), F() and Sum() are only parts of the query around them.
+        if not _called(node).rpartition(".")[2][:1].isupper():
+            break
+    return tuple(starts)
+
+
+def _called(call: Node | None) -> str:
+    function = call.child_by_field_name("function") if call is not None else None
+    return text(function) if function is not None else ""
+
+
+def _last_name(attribute: Node) -> str:
+    name = attribute.child_by_field_name("attribute")
+    return text(name) if name is not None else ""
+
+
+def _is_label(node: Node) -> bool:
+    """Whether an identifier is an attribute or keyword name, not a variable."""
+    parent = node.parent
+    if parent is None:
+        return False
+    field = {"attribute": "attribute", "keyword_argument": "name"}.get(parent.type)
+    return field is not None and parent.child_by_field_name(field) == node
+
+
+def _condition_goes_to(use: Node, name: str) -> Node | None:
+    """The queryset that a stored condition is passed to.
+
+    None if this use passes it nowhere, and the use itself if it cannot be told.
+    """
+    node = use
+    while node.parent is not None:
+        node = node.parent
+        if node.type in (
+            "binary_operator", "unary_operator", "parenthesized_expression", "argument_list",
+        ):  # fmt: skip
+            continue
+        if node.type in ("assignment", "augmented_assignment"):
+            left = node.child_by_field_name("left")
+            return None if left is not None and text(left) == name else use
+        if node.type in ("if_statement", "not_operator"):
+            return None
+        function = node.child_by_field_name("function") if node.type == "call" else None
+        if function is None:
+            return use
+        # reduce() is the usual way to join many conditions.
+        if text(function).rpartition(".")[2] in ("Q", "reduce"):
+            continue
+        method = function.child_by_field_name("attribute")
+        if method is None or text(method) not in _LOOKUP_METHODS:
+            return use
+        return function.child_by_field_name("object")
+    return use
 
 
 def _names_exception(node: Node) -> bool:

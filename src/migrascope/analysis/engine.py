@@ -116,7 +116,8 @@ class Report:
             return "breaking"
         if self.count(Status.DEPLOY_ORDER_RISK):
             return "deploy_order_risk"
-        if self.count(Status.UNRESOLVED) or self.unread_migrations:
+        crashed = any(item.reason.startswith("internal error") for item in self.unread_code)
+        if self.count(Status.UNRESOLVED) or self.unread_migrations or crashed:
             return "needs_review"
         return "ok"
 
@@ -245,6 +246,13 @@ class _Analysis:
         head_paths = self._paths(new, pattern)
         head_scan = new.scan(head_paths)
         base_scan = old.scan(self._paths(old, pattern)) if old else head_scan
+        for scan in (head_scan, base_scan):
+            # A list of names can be written in a file that is not checked itself.
+            scan.references = [
+                r
+                for r in scan.references
+                if is_application_code(r.location.file) and not self._is_ignored(r.location.file)
+            ]
         self.new_index, self.old_index = new.index, (old or new).index
         self.report.files_scanned = len(head_paths)
         readable = [p for p in self.head if is_application_code(p) and not self._is_ignored(p)]
@@ -376,25 +384,39 @@ class _Analysis:
                 if index is None:
                     continue
                 for key in target.model_keys:
-                    names |= self._derived(index, key, target)
+                    names |= self._derived(index, key, target, {target.field})
+                names |= self._behind_the_table(index, target)
         words = sorted((n for n in names if n), key=lambda n: (-len(n), n))
         return re.compile(b"|".join(re.escape(w.encode()) for w in words), re.IGNORECASE)
 
-    def _derived(self, index: ModelIndex, key: tuple[str, str], target: Target) -> set[str]:
+    def _behind_the_table(self, index: ModelIndex, target: Target) -> set[str]:
+        """What Python calls a table or column that raw SQL changes."""
+        names = set()
+        for key, model in index.models.items():
+            if model.abstract or model.table not in target.tables:
+                continue
+            if not target.is_column:
+                names |= {model.name} | self._derived(index, key, target, set())
+                continue
+            fields = {f.name for f in model.fields.values() if f.column == target.column}
+            names |= fields | self._derived(index, key, target, set(fields))
+        return names
+
+    def _derived(
+        self, index: ModelIndex, key: tuple[str, str], target: Target, changed: set[str | None]
+    ) -> set[str]:
         """Reverse accessors, and composite fields built on the changed column."""
         names = set()
         for model in index.models.values():
             for reverse in (model.reverse, model.reverse_query):
                 for name, (owner, item) in reverse.items():
                     if owner == key and (
-                        not target.is_column
-                        or item.name == target.field
-                        or _concerns_inserts(target)
+                        not target.is_column or item.name in changed or _concerns_inserts(target)
                     ):
                         names.add(name)
-        if key in index.models and target.field is not None:
+        if key in index.models:
             fields = index.models[key].fields.values()
-            names |= {item.name for item in fields if target.field in item.parts}
+            names |= {item.name for item in fields if not changed.isdisjoint(item.parts)}
         return names
 
     def _paths(self, scanner: ProjectScanner, pattern: re.Pattern[bytes]) -> list[str]:
@@ -444,8 +466,7 @@ class _Analysis:
     def _judge(self, target: Target, head: ProjectScan, base: ProjectScan) -> list[Finding]:
         in_head = [r for r in head.references if target.is_used_by(r)]
         in_base = [r for r in base.references if target.is_used_by(r)]
-        if target.short_lived:
-            in_head = [r for r in in_head if r.table != ANY_TABLE]
+        everything = in_head
         if target.removes_a_name and not target.is_column:
             defined = any(key not in self.gone_models for key in target.model_keys[:1])
             in_head, in_base = _once(in_head, defined), _once(in_base, defined)
@@ -453,7 +474,7 @@ class _Analysis:
             findings = [self._breaking(target, reference) for reference in in_head]
             findings += self._left_required(target, head)
             if self.base is not None:
-                still_there = _Remaining(self.base, self.head, in_head)
+                still_there = _Remaining(self.base, self.head, everything)
                 findings += [
                     self._finding(target, Status.RESOLVED, r, "only the old version uses this")
                     for r in in_base
@@ -713,7 +734,7 @@ _NEEDS_ONLY_THE_CLASS = {"imported model", "type annotation", "exception class"}
 
 
 def _once(references: list[Reference], class_defined: bool) -> list[Reference]:
-    """Uses of a table that goes away, without repeating what the same statement already says.
+    """Uses of a table that goes away, without repeating what the same query already says.
 
     ``Model.objects.filter(a=1, b=2)`` breaks once, not once for every field it names. The same
     goes for a class body: the class is what has to change.
@@ -724,7 +745,7 @@ def _once(references: list[Reference], class_defined: bool) -> list[Reference]:
 
     if class_defined:
         references = [r for r in references if r.resolution not in _NEEDS_ONLY_THE_CLASS]
-    named = {(r.location.file, r.statement) for r in references if names_table(r) and r.statement}
+    named = {(r.location.file, at) for r in references if names_table(r) for at in r.expressions}
     classes = {
         (r.location.file, (r.model or "").partition(".")[2])
         for r in references
@@ -737,7 +758,7 @@ def _once(references: list[Reference], class_defined: bool) -> list[Reference]:
         or names_table(r)
         or not (
             r.access is Access.DEFINE
-            or (r.location.file, r.statement) in named
+            or any((r.location.file, at) in named for at in r.expressions)
             or (r.location.file, (r.symbol or "").partition(".")[0]) in classes
         )
     ]
