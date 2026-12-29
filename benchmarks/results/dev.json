@@ -65,6 +65,58 @@
       "cases": 30,
       "commits": 30,
       "true_positives": 249.1,
+      "false_positives": 8.0,
+      "false_negatives": 29.0,
+      "unjudged": 21,
+      "precision_floor": 0.8956538758333559,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.9688052012966846,
+      "precision_interval": [
+        0.9230439086739681,
+        0.9961583273151693
+      ],
+      "recall": 0.8956610729447964,
+      "recall_interval": [
+        0.8252382202562649,
+        0.9423366433794969
+      ],
+      "f1": 0.9307983931443352,
+      "f1_interval": [
+        0.8821349040882386,
+        0.9631476752410665
+      ]
+    },
+    "migrascope+review": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 262.9,
+      "false_positives": 21.7,
+      "false_negatives": 15.2,
+      "unjudged": 21,
+      "precision_floor": 0.8603759158044947,
+      "cases_with_affected_lines": 29,
+      "migration_recall": 1.0,
+      "precision": 0.923864424578733,
+      "precision_interval": [
+        0.8557665209056556,
+        0.9759580705818632
+      ],
+      "recall": 0.9453455628940821,
+      "recall_interval": [
+        0.9133490118409708,
+        0.9696827382890835
+      ],
+      "f1": 0.9344815620977966,
+      "f1_interval": [
+        0.8930274203858846,
+        0.9619401917142075
+      ]
+    },
+    "no-aliases": {
+      "cases": 30,
+      "commits": 30,
+      "true_positives": 249.1,
       "false_positives": 24.1,
       "false_negatives": 29.0,
       "unjudged": 21,
@@ -84,58 +136,6 @@
       "f1": 0.9036514029580447,
       "f1_interval": [
         0.8119576578472597,
-        0.95683115242092
-      ]
-    },
-    "migrascope+review": {
-      "cases": 30,
-      "commits": 30,
-      "true_positives": 262.9,
-      "false_positives": 37.7,
-      "false_negatives": 15.2,
-      "unjudged": 21,
-      "precision_floor": 0.817367462065368,
-      "cases_with_affected_lines": 29,
-      "migration_recall": 1.0,
-      "precision": 0.874456706566195,
-      "precision_interval": [
-        0.7279437348574659,
-        0.9651960807015741
-      ],
-      "recall": 0.9453455628940821,
-      "recall_interval": [
-        0.9133490118409708,
-        0.9696827382890835
-      ],
-      "f1": 0.9085204270467248,
-      "f1_interval": [
-        0.8157114098661744,
-        0.9579563479885992
-      ]
-    },
-    "no-aliases": {
-      "cases": 30,
-      "commits": 30,
-      "true_positives": 249.1,
-      "false_positives": 40.2,
-      "false_negatives": 29.0,
-      "unjudged": 21,
-      "precision_floor": 0.8028244000019916,
-      "cases_with_affected_lines": 29,
-      "migration_recall": 1.0,
-      "precision": 0.8611047392625382,
-      "precision_interval": [
-        0.6281312569521691,
-        0.9906871771747422
-      ],
-      "recall": 0.8956610729447964,
-      "recall_interval": [
-        0.8252382202562649,
-        0.9423366433794969
-      ],
-      "f1": 0.8780430371839565,
-      "f1_interval": [
-        0.7333872271624898,
         0.95683115242092
       ]
     },
@@ -143,104 +143,104 @@
       "cases": 30,
       "commits": 30,
       "true_positives": 236.5,
-      "false_positives": 26.8,
+      "false_positives": 10.7,
       "false_negatives": 41.6,
       "unjudged": 19,
-      "precision_floor": 0.8378793926394167,
+      "precision_floor": 0.8884937338383712,
       "cases_with_affected_lines": 29,
       "migration_recall": 1.0,
-      "precision": 0.8983507711794837,
+      "precision": 0.9567893989736382,
       "precision_interval": [
-        0.742255718695867,
-        0.9828590465546145
+        0.9026641425216626,
+        0.9899700280839213
       ],
       "recall": 0.8503566630305134,
       "recall_interval": [
         0.7859896282174241,
         0.9043056199591026
       ],
-      "f1": 0.8736951065301383,
+      "f1": 0.9004388274314534,
       "f1_interval": [
-        0.7911852741154531,
-        0.9273672156661293
+        0.8546738524437837,
+        0.9352380952380952
       ]
     },
     "no-schema": {
       "cases": 30,
       "commits": 30,
       "true_positives": 249.1,
-      "false_positives": 24.1,
+      "false_positives": 8.0,
       "false_negatives": 29.0,
       "unjudged": 21,
-      "precision_floor": 0.8467023637635009,
+      "precision_floor": 0.8956538758333559,
       "cases_with_affected_lines": 29,
       "migration_recall": 1.0,
-      "precision": 0.9117855821951836,
+      "precision": 0.9688052012966846,
       "precision_interval": [
-        0.7562709010378165,
-        0.9906871771747422
+        0.9230439086739681,
+        0.9961583273151693
       ],
       "recall": 0.8956610729447964,
       "recall_interval": [
         0.8252382202562649,
         0.9423366433794969
       ],
-      "f1": 0.9036514029580447,
+      "f1": 0.9307983931443352,
       "f1_interval": [
-        0.8119576578472597,
-        0.95683115242092
+        0.8821349040882386,
+        0.9631476752410665
       ]
     },
     "no-types": {
       "cases": 30,
       "commits": 30,
       "true_positives": 89.2,
-      "false_positives": 24.1,
+      "false_positives": 8.0,
       "false_negatives": 188.9,
       "unjudged": 4,
-      "precision_floor": 0.7604616689159656,
+      "precision_floor": 0.8812527970232937,
       "cases_with_affected_lines": 29,
       "migration_recall": 1.0,
-      "precision": 0.7873070622431787,
+      "precision": 0.9175069851228183,
       "precision_interval": [
-        0.5826807248965261,
-        0.9722948665745961
+        0.825293968165962,
+        0.989247311827957
       ],
       "recall": 0.3207610514041152,
       "recall_interval": [
         0.2236774662178879,
         0.4824571937026387
       ],
-      "f1": 0.4558157354275997,
+      "f1": 0.47534216589174433,
       "f1_interval": [
-        0.35071241039426443,
-        0.5992426633007258
+        0.3612122174017558,
+        0.6367401786850602
       ]
     },
     "no-constants": {
       "cases": 30,
       "commits": 30,
       "true_positives": 245.0,
-      "false_positives": 24.1,
+      "false_positives": 8.0,
       "false_negatives": 33.1,
       "unjudged": 19,
-      "precision_floor": 0.8504089775135129,
+      "precision_floor": 0.9006736202463036,
       "cases_with_affected_lines": 29,
       "migration_recall": 1.0,
-      "precision": 0.9104482065653813,
+      "precision": 0.9683022201539745,
       "precision_interval": [
-        0.7533049929243623,
-        0.9905506076683729
+        0.9227011127683794,
+        0.9960872928453465
       ],
       "recall": 0.8809910735439809,
       "recall_interval": [
         0.8159587541795418,
         0.9258646998982706
       ],
-      "f1": 0.8954774541498963,
+      "f1": 0.9225855253523687,
       "f1_interval": [
-        0.8039253356457189,
-        0.9465839277296508
+        0.8769715337466303,
+        0.9526771215854827
       ]
     }
   },
@@ -258,8 +258,8 @@
     },
     "low": {
       "true_positives": 25.0,
-      "false_positives": 16.1,
-      "precision": 0.608286037235852
+      "false_positives": 0.0,
+      "precision": 1.0
     }
   },
   "breakdown": {
@@ -294,15 +294,15 @@
         "cases": 17,
         "commits": 17,
         "true_positives": 157.2,
-        "false_positives": 16.1,
+        "false_positives": 0.0,
         "false_negatives": 9.4,
         "unjudged": 17,
-        "precision_floor": 0.8261902299559972,
+        "precision_floor": 0.9024334251606979,
         "cases_with_affected_lines": 17,
         "migration_recall": 1.0,
-        "precision": 0.9072269560184336,
+        "precision": 1.0,
         "precision_interval": [
-          0.6756843284776693,
+          1.0,
           1.0
         ],
         "recall": 0.9438175270108042,
@@ -310,10 +310,10 @@
           0.9043478260869565,
           0.9702970297029703
         ],
-        "f1": 0.9251605889725482,
+        "f1": 0.971096837944664,
         "f1_interval": [
-          0.7797331270547283,
-          0.9830508474576272
+          0.9497716894977168,
+          0.9849246231155779
         ]
       }
     },
@@ -348,15 +348,15 @@
         "cases": 22,
         "commits": 22,
         "true_positives": 161.3,
-        "false_positives": 22.1,
+        "false_positives": 6.0,
         "false_negatives": 14.9,
         "unjudged": 2,
-        "precision_floor": 0.8700116092212833,
+        "precision_floor": 0.9526300765793255,
         "cases_with_affected_lines": 21,
         "migration_recall": 1.0,
-        "precision": 0.8794990553357734,
+        "precision": 0.9640167739107914,
         "precision_interval": [
-          0.6639613622784306,
+          0.8872141372141371,
           1.0
         ],
         "recall": 0.9155919255466338,
@@ -364,10 +364,10 @@
           0.8524627459902172,
           0.9472636815920398
         ],
-        "f1": 0.8971826410664556,
+        "f1": 0.9391805587397242,
         "f1_interval": [
-          0.7556608527917605,
-          0.9648175104328918
+          0.8760772659732541,
+          0.9705882352941176
         ]
       },
       "RenameField": {

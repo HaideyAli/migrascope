@@ -19,7 +19,7 @@ What the analyzer got wrong on the development cases, what was fixed, and what i
 | Migrascope before | 82.9% (64.6% to 94.3%) | 70.0% | 83.8% (75.2% to 89.6%) | 48.1 | 52 |
 | Migrascope after | 96.9% (92.3% to 99.6%) | 89.6% | 89.6% (82.5% to 94.2%) | 8.0 | 21 |
 
-Counts are not whole numbers because 8 cases were sampled, and each sampled line stands for several. The simple tools find slightly more or about as many affected lines, but report over 100 times as many wrong ones.
+Counts are not whole numbers because 7 cases were sampled, and each sampled line stands for several. The simple tools find slightly more or about as many affected lines, but report over 100 times as many wrong ones.
 
 ## Causes that were fixed
 
@@ -35,6 +35,18 @@ Counts are not whole numbers because 8 cases were sampled, and each sampled line
 | Field names in a list imported from another file | Reported only where the list is used | Also reported where the name is written |
 
 Each fix has a regression test that fails without it.
+
+## Mistakes in the fixes
+
+A code review of the first version of these fixes found that some of them could make a dangerous migration look safe, which is worse than a false alarm. It also found one such mistake that had been there all along. All of these are fixed and tested.
+
+| Mistake | Now |
+|---|---|
+| A dictionary or list was read where it is created, and anything added to it later was ignored | Added names are read too. If something else may have been added, the report says so. |
+| A stored `Q(...)` counted only for the queries that could be read, even if it was also passed elsewhere | If any use is unclear, every model that fits is reported with low confidence |
+| A query filtered by itself sent the scanner into an endless loop, and the whole file was dropped | The loop is stopped, and a file that cannot be analyzed no longer gives "ok" |
+| Two separate broken queries in one statement were reported as one | Findings are merged only within one query |
+| Raw SQL such as `DROP TABLE shop_order` did not find code that uses the `Order` model (not caused by the fixes) | The models and fields behind a table or column are searched for as well |
 
 ## What each part adds
 
@@ -78,7 +90,7 @@ The published result is the first run: **14 of 17 caught**. It will not change. 
 | `ads-edulog-semester` | One pull request added a field and removed it again. The two canceled out, so code still using the field was not checked. | Caught |
 | `safe-transaction-service-erc20_block_number` | An admin filter passes a dictionary to a query on an argument with no type. | Listed as needs review, not as breaking |
 
-The fixes were written after seeing these misses, so catching two of them now is not evidence of accuracy.
+The current version catches 16 of the 17 ([reported_bugs_current.json](../benchmarks/results/reported_bugs_current.json)). The fixes were written after seeing the misses, so that number is not evidence of accuracy.
 
 ## Reproducing the tables
 
@@ -87,4 +99,4 @@ uv sync
 uv run python -m benchmarks.evaluation --ablations
 ```
 
-This downloads the two development projects and writes `benchmarks/results/dev.md`. For the earlier numbers, run it at commit `4b3727a`. That version does not have the worst-case column.
+This downloads the two development projects and writes `benchmarks/results/dev.md`. For the earlier numbers, run it at commit `4b3727a`. That version does not have the worst-case column, and it counts one case too many as sampled.

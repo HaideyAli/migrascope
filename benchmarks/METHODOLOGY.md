@@ -134,7 +134,7 @@ The rules above leave some lines open. The AI-made labels follow these conventio
 - **Unjudged** findings are lines outside the candidate pool, which nobody labeled. They count neither way. The tables give their number, and the precision if every one of them were wrong.
 - **Migration-level recall** is the share of cases with at least one affected line in which the tool finds at least one of them.
 - "Unsure" lines are left out. Findings in the pool that the sample did not include are left out too, because the weights already account for them.
-- **Confidence intervals** are 95% bootstrap intervals from 2,000 resamples of commits.
+- **Confidence intervals** are 95% bootstrap intervals from 2,000 resamples of commits. They do not include the uncertainty from sampling lines within a case, so they are somewhat too narrow. Tables split by operation rest on few cases, and an interval of 100% to 100% only means that no error was seen.
 - The candidate pool depends on text matches, so V0 has a recall close to 100% by construction. The fair comparison is the number of false positives at similar recall.
 
 ## Reported-bug study
@@ -173,6 +173,6 @@ Most of the projects are small, and many of the bugs were fixed within a day. Th
 
 **Labeler changed, after 3 cases were labeled and before anything was scored.** The rules first said that a person assigns every label. An AI model labeled the other 27 of the first 30 cases, because labeling them all by hand took too long. The choice of cases and lines did not change.
 
-**Added after the first scored run.** The tables now show the precision if every unjudged finding were wrong. The other measures, the cases and the labels did not change. The first run is kept in `results/dev-before.md`.
+**Added after the first scored run.** The tables now show the precision if every unjudged finding were wrong. The other measures, the cases and the labels did not change. The first run is kept in `results/dev-before.md`. The number of sampled cases was corrected from 8 to 7, because one case was sampled only in its test files.
 
 **Clarification, before any case was labeled or scored.** The rules now say when the definition of a field or model counts as affected. The dataset did not change.

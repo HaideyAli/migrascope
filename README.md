@@ -106,7 +106,7 @@ Severity says how bad the outcome is, and confidence says how sure Migrascope is
 | Migrascope, first run | 82.9% | 83.8% | 48 |
 | Migrascope, after fixing the mistakes found | 96.9% | 89.6% | 8 |
 
-Precision is the share of reported lines that really break. Recall is the share of breaking lines that are reported.
+Precision is the share of reported lines that really break. Recall is the share of breaking lines that are reported, out of the lines that a text search and the original commit point to.
 
 - The last row is measured on the same cases the fixes came from, so expect lower numbers on other projects. Three more projects are held back for a single final test, which has not been run.
 - The author labeled 3 of the cases and an AI model labeled 27. No person has checked the AI-made labels yet.

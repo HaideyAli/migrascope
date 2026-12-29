@@ -1,7 +1,7 @@
 {
   "cases": 30,
   "commits": 30,
-  "sampled_cases": 8,
+  "sampled_cases": 7,
   "cases_labeled_by": {
     "a person": 3,
     "an AI model": 27
