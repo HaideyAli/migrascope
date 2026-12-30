@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from benchmarks.speed.__main__ import compare_digests, run
+from benchmarks.speed.__main__ import compare_digests, run, stop_if_different
 from benchmarks.speed.report import percentile, render
 
 
@@ -63,3 +63,11 @@ def test_the_table_reports_medians():
     assert "| a/b | 10.0 s | 30.0 s | 1.0 s | 1.0 s | 90% | 1 of 5 | 9 / 9 MB |" in text
     assert "not run" in text
     assert sys.executable not in text
+
+
+def test_a_scan_that_disagrees_stops_the_benchmark_at_once() -> None:
+    before = [{"kind": "full", "commit": "a", "digest": "1"}, {"kind": "parallel-2", "commit": "a"}]
+    stop_if_different(before, "reused", "a", {"digest": "1"})
+    stop_if_different(before, "reused", "b", {"digest": "2"})
+    with pytest.raises(SystemExit, match="full 1, reused 2"):
+        stop_if_different(before, "reused", "a", {"digest": "2"})

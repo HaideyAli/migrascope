@@ -1644,7 +1644,8 @@ class _Visitor:
             if name in _NAME_METHODS:
                 for argument in (*args.positional, *args.splats):
                     self._field_names(argument, f"{name}() argument", missing=True)
-            for key in _NAME_KEYWORDS & set(args.keyword):
+            # In the order they are written, because the first of two equal finds is kept.
+            for key in [k for k in args.keyword if k in _NAME_KEYWORDS]:
                 written = key != "field_name"
                 self._field_names(
                     args.keyword[key], f"{key} argument", Access.WRITE if written else Access.READ

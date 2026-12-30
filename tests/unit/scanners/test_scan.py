@@ -56,3 +56,13 @@ def test_a_base_class_is_found_through_any_alias():
     encoded = {path: source.encode() for path, source in files.items()}
     result = scan_project(encoded, Registry(encoded).snapshot().database)
     assert any(r.field == "title" and r.location.line == 2 for r in result.references)
+
+
+def test_equal_finds_are_explained_by_the_argument_written_first() -> None:
+    # A set of the argument names has another order in every process.
+    for first, second in (("defaults", "create_defaults"), ("create_defaults", "defaults")):
+        call = f"Item.objects.update_or_create({first}={{'name': 1}}, {second}={{'name': 1}})\n"
+        files = FILES | {"shop/views.py": b"from shop.models import Item\n" + call.encode()}
+        found = scan_project(files, Registry(files).snapshot().database, ["shop/views.py"])
+        named = {r.resolution for r in found.references if r.column == "name"}
+        assert named == {f"{first} argument"}

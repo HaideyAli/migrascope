@@ -84,6 +84,7 @@ def measure(repo: Repo, options: argparse.Namespace) -> None:
         caches = Path(folder)
 
         def note(kind: str, commit: str, result: Run) -> None:
+            stop_if_different(scans, kind, commit, result)
             scans.append({"kind": kind, "commit": commit, **result})
             print(f"{repo.short_name} {kind:6} {commit[:10]} {result['seconds']:.1f} s", flush=True)
 
@@ -123,6 +124,15 @@ def measure(repo: Repo, options: argparse.Namespace) -> None:
             print(f"{repo.short_name} check  {head[:10]}", flush=True)
     path = RESULTS / f"speed-{repo.short_name}.json"
     path.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+
+def stop_if_different(scans: list[Run], kind: str, commit: str, result: Run) -> None:
+    """Stop at the first scan that disagrees, not hours later."""
+    for other in scans:
+        same_commit = other["commit"] == commit and "digest" in other and "digest" in result
+        if same_commit and other["digest"] != result["digest"]:
+            pair = f"{other['kind']} {other['digest']}, {kind} {result['digest']}"
+            raise SystemExit(f"{commit}: two scans found different things ({pair})")
 
 
 def compare_digests(scans: list[Run], commits: list[str], in_full: list[str]) -> None:
