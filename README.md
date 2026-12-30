@@ -49,7 +49,7 @@ pip install git+https://github.com/HaideyAli/migrascope
 | `migrascope index` | Scans the project and prints counts |
 | `migrascope init` | Writes a `migrascope.toml` with the default settings |
 
-Add `--format json` or `--format markdown` for other output. The exit code is 0 if the check passes, 1 if it fails, and 2 if the analysis could not run.
+Add `--format json` or `--format markdown` for other output, or `--sarif <file>` for code scanning and editors. `--fail-on` decides what counts as a failure. The exit code is 0 if the check passes, 1 if it fails, and 2 if the analysis could not run.
 
 ### In GitHub Actions
 
@@ -68,6 +68,12 @@ jobs:
 ```
 
 The report appears in the job summary, and findings appear next to the changed lines.
+
+| Input | What it does |
+|---|---|
+| `fail-on` | What fails the check: `breaking` (the default), `risk`, `never`, or a severity from `critical` to `low` |
+| `upload-sarif` | Set to `true` to list the findings under the repository's Security tab as well. The job then also needs `security-events: write`. |
+| `base`, `head`, `project` | What to compare, if not the pull request in the current directory |
 
 ## What the results mean
 
@@ -88,10 +94,21 @@ Severity says how bad the outcome is, and confidence says how sure Migrascope is
 
 ## How it works
 
+```mermaid
+flowchart LR
+    M[Migrations] -->|replay| S[Schema before and after]
+    C[Python and SQL files] -->|parse| R[References with types]
+    S --> E[Impact engine]
+    R --> E
+    E --> O[Report, annotations, SARIF]
+    R <-->|results that still hold| K[(Cache)]
+```
+
 1. Replays the migration history to learn the schema before and after the change.
 2. Finds the Django models, and works out what variables hold from assignments, annotations, loops and return values.
 3. Scans the new code against the new schema with the removed names put back and marked as removed. Any use of one of those is code that breaks.
 4. Scans the old code too, to find what fails if the migration runs before the new version is live.
+5. Saves each file's result with everything the scan looked up outside that file. The next run uses it again only if all of that is still the same. Results are kept in your user cache folder. `--no-cache` turns this off.
 
 ## Accuracy
 
@@ -114,6 +131,37 @@ Precision is the share of reported lines that really break. Recall is the share 
 
 The rules are in [METHODOLOGY.md](benchmarks/METHODOLOGY.md), and the mistakes that remain are in the [error analysis](docs/error-analysis.md).
 
+## Speed
+
+Median times from replaying 20 consecutive commits of each project on a laptop. A repeat scan starts from the results that the commit before left behind.
+
+| Project | Lines | Full scan | Repeat scan | Slowest 5% of repeat scans |
+|---|---|---|---|---|
+| Zulip | 401,613 | 22.5 s | 2.4 s (89% less) | from 6.2 s |
+| Saleor | 800,866 | 34.1 s | 4.5 s (87% less) | from 32.6 s |
+
+- Repeat scans found exactly the same as full scans on all 40 commits.
+- A commit that changes something most files depend on is nearly as slow as a full scan.
+- Checking one migration gains much less, 11% on Zulip and 17% on Saleor, because `migrascope diff` only scans files that mention a changed name to begin with.
+
+[speed.md](benchmarks/results/speed.md) has every measurement, with memory use and the cost of building the cache. To repeat it, run `python -m benchmarks.speed zulip saleor`.
+
+## Compared with Ripple
+
+[Ripple](https://github.com/yashpb5005/ripple) also reports what a PostgreSQL change breaks, from the other side: it records the queries that apps have run and tests them against a copy of the schema.
+
+| | Migrascope | Ripple |
+|---|---|---|
+| Reads | Source code and migrations | Recorded queries and a SQL migration |
+| Needs | A Git repository | A PostgreSQL copy of the schema, and recorded queries |
+| Code that has not run yet | Covered | Not covered until it has run |
+| Apps in other languages, or outside the repository | Not covered | Covered, if they use the same database |
+| Points to | A file and line | An app and its query |
+| Django models and migrations | Understood | Seen as the SQL they produce |
+| Certainty | Inferred from the code | PostgreSQL itself accepts or rejects the query |
+
+They answer different questions, and a team with many apps on one database could use both. This table is based on Ripple's documentation for version 0.2.0. The two have not been compared on the same cases.
+
 ## Limitations
 
 - Only Django and PostgreSQL are supported.
@@ -125,6 +173,10 @@ The rules are in [METHODOLOGY.md](benchmarks/METHODOLOGY.md), and the mistakes t
 - Installed packages inside the project, such as a committed virtual environment, are left out.
 - `RunPython` functions and custom migration operations are not interpreted. The report says so when a migration has one.
 - An empty report is not proof that a migration is safe.
+
+## Future work
+
+SQLAlchemy and Alembic, other databases, JavaScript and TypeScript clients, and comments on pull requests.
 
 ## Development
 

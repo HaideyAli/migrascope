@@ -1,0 +1,2695 @@
+{
+ "repo": "saleor/saleor",
+ "from": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+ "to": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+ "commits": 20,
+ "files": 2898,
+ "lines": 800866,
+ "analyzer": "4b9f94d8c8e2038d7974d70ee8c8004e25e6bc67",
+ "machine": "Intel(R) Core(TM) Ultra 5 125U, Windows 11, Python 3.12.16",
+ "scans": [
+  {
+   "kind": "cold",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "digest": "28f53b6419bf4a2f",
+   "scanned": 2898,
+   "reused": 0,
+   "cache_mb": 22.506451,
+   "peak_mb": 1081,
+   "seconds": 35.465746099944226
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 4.39592200005427
+  },
+  {
+   "kind": "full",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "peak_mb": 1035,
+   "seconds": 32.84880329994485
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 3.922242500120774
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 956,
+   "seconds": 28.343753800028935
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 517,
+   "seconds": 6.361979800043628
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 288,
+   "seconds": 2.5118058000225574
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 3.4496173999505118
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 743,
+   "seconds": 15.653293499955907
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 362,
+   "seconds": 3.38632579986006
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 293,
+   "seconds": 3.19052819989156
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 368,
+   "seconds": 3.562663200078532
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 578,
+   "seconds": 9.030675700050779
+  },
+  {
+   "kind": "full",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "peak_mb": 1037,
+   "seconds": 38.18482869991567
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 587,
+   "seconds": 7.644451900036074
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 295,
+   "seconds": 2.6481814000289887
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1109,
+   "seconds": 32.624728100025095
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 546,
+   "seconds": 6.702157699968666
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 617,
+   "seconds": 9.716129399952479
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 355,
+   "seconds": 3.1227136000525206
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 354,
+   "seconds": 3.398144899867475
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 542,
+   "seconds": 8.112518300069496
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 299,
+   "seconds": 2.383924699970521
+  },
+  {
+   "kind": "cold",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "digest": "28f53b6419bf4a2f",
+   "scanned": 2898,
+   "reused": 0,
+   "cache_mb": 22.507155,
+   "peak_mb": 1078,
+   "seconds": 40.939550500013866
+  },
+  {
+   "kind": "first",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "digest": "28f53b6419bf4a2f",
+   "peak_mb": 1538,
+   "seconds": 61.12409079994541
+  },
+  {
+   "kind": "parallel-2",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "seconds": 36.59938729996793
+  },
+  {
+   "kind": "parallel-4",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "seconds": 32.8724579999689
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 3.795823699911125
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 4.797724499949254
+  },
+  {
+   "kind": "full",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "peak_mb": 1037,
+   "seconds": 33.627940500038676
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 957,
+   "seconds": 28.633378300000913
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 516,
+   "seconds": 6.738680300069973
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 289,
+   "seconds": 2.5926253999350592
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 3.799701499985531
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 742,
+   "seconds": 16.08053680008743
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 363,
+   "seconds": 3.8622932001017034
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 293,
+   "seconds": 2.6647014000918716
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 367,
+   "seconds": 3.695735099958256
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 8.42977599997539
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 586,
+   "seconds": 7.270604400080629
+  },
+  {
+   "kind": "full",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "peak_mb": 1037,
+   "seconds": 30.252034499892034
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 294,
+   "seconds": 2.9989487001439556
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1107,
+   "seconds": 32.29110540007241
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 547,
+   "seconds": 8.739721599966288
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 618,
+   "seconds": 9.760557499947026
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 355,
+   "seconds": 2.829510899959132
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 354,
+   "seconds": 2.8432570000877604
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 542,
+   "seconds": 6.9907727998215705
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 300,
+   "seconds": 3.062417999957688
+  },
+  {
+   "kind": "cold",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "digest": "28f53b6419bf4a2f",
+   "scanned": 2898,
+   "reused": 0,
+   "cache_mb": 22.506456,
+   "peak_mb": 1082,
+   "seconds": 39.74547630012967
+  },
+  {
+   "kind": "first",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "digest": "28f53b6419bf4a2f",
+   "peak_mb": 1537,
+   "seconds": 47.381952900090255
+  },
+  {
+   "kind": "parallel-2",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "seconds": 26.752079500001855
+  },
+  {
+   "kind": "parallel-4",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "seconds": 24.454956299974583
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 3.4122856999747455
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 3.69032850000076
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 957,
+   "seconds": 30.96966830000747
+  },
+  {
+   "kind": "full",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "peak_mb": 1036,
+   "seconds": 38.57673159998376
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 517,
+   "seconds": 7.615440200199373
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 289,
+   "seconds": 2.9625559999840334
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 4.261059399927035
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 741,
+   "seconds": 20.637517799972557
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 362,
+   "seconds": 4.311275899992324
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 292,
+   "seconds": 2.428080499987118
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 367,
+   "seconds": 3.5467520999955013
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 9.595510800019838
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 587,
+   "seconds": 8.11242909997236
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 294,
+   "seconds": 3.7277134000323713
+  },
+  {
+   "kind": "full",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "peak_mb": 1038,
+   "seconds": 34.35128449986223
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1109,
+   "seconds": 36.86797849996947
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 547,
+   "seconds": 8.266933799954131
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 618,
+   "seconds": 9.279074399964884
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 354,
+   "seconds": 3.4929453000659123
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 354,
+   "seconds": 4.092261599958874
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 542,
+   "seconds": 8.904628799995407
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 299,
+   "seconds": 2.632628299994394
+  },
+  {
+   "kind": "cold",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "digest": "28f53b6419bf4a2f",
+   "scanned": 2898,
+   "reused": 0,
+   "cache_mb": 22.507059,
+   "peak_mb": 1082,
+   "seconds": 39.2073795000324
+  },
+  {
+   "kind": "first",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "digest": "28f53b6419bf4a2f",
+   "peak_mb": 1536,
+   "seconds": 49.16846770001575
+  },
+  {
+   "kind": "parallel-2",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "seconds": 30.25736659998074
+  },
+  {
+   "kind": "parallel-4",
+   "commit": "db4d503fa2d4cb23486dba4e04bc60a616e706f5",
+   "seconds": 27.419298099935986
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 310,
+   "seconds": 4.352309999871068
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 4.721800599945709
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 956,
+   "seconds": 29.954052400076762
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 516,
+   "seconds": 9.31011710013263
+  },
+  {
+   "kind": "full",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "peak_mb": 1035,
+   "seconds": 32.55258140002843
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 288,
+   "seconds": 3.152148100081831
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 4.709405699861236
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 741,
+   "seconds": 20.55732119991444
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 362,
+   "seconds": 3.3346220998791978
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 293,
+   "seconds": 2.7238515000790358
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 367,
+   "seconds": 3.6074991000350565
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 9.13351900014095
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 587,
+   "seconds": 8.00000859994907
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 295,
+   "seconds": 3.123334900010377
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1109,
+   "seconds": 36.3275302000111
+  },
+  {
+   "kind": "full",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "peak_mb": 1037,
+   "seconds": 38.31297560001258
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 547,
+   "seconds": 7.742182400077581
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 617,
+   "seconds": 11.359146400005557
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 356,
+   "seconds": 3.420137400040403
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 355,
+   "seconds": 3.1239979999372736
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 542,
+   "seconds": 7.675706800189801
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 299,
+   "seconds": 2.771121000056155
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 3.63320600008592
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 4.102973300032318
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 956,
+   "seconds": 29.161068200017326
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 516,
+   "seconds": 6.891244099941105
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 288,
+   "seconds": 2.700348100042902
+  },
+  {
+   "kind": "full",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "peak_mb": 1036,
+   "seconds": 35.257297400035895
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 4.415200000046752
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 741,
+   "seconds": 18.881162999896333
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 362,
+   "seconds": 3.7369549000868574
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 294,
+   "seconds": 2.5221622999524698
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 367,
+   "seconds": 4.270060799899511
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 9.638241700013168
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 587,
+   "seconds": 8.202013300033286
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 295,
+   "seconds": 3.41966319992207
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1108,
+   "seconds": 37.57638800004497
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 547,
+   "seconds": 7.646592799923383
+  },
+  {
+   "kind": "full",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "peak_mb": 1037,
+   "seconds": 33.09374940011185
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 617,
+   "seconds": 10.119236400001682
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 354,
+   "seconds": 2.923114600009285
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 353,
+   "seconds": 2.8941201000707224
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 542,
+   "seconds": 7.524631900014356
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 300,
+   "seconds": 2.9721021000295877
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 3.4174723000032827
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 4.291573700029403
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 957,
+   "seconds": 29.790744999889284
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 516,
+   "seconds": 6.844653800013475
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 288,
+   "seconds": 3.0267482000635937
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 3.785737600061111
+  },
+  {
+   "kind": "full",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "peak_mb": 1037,
+   "seconds": 35.745351199992
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 741,
+   "seconds": 19.401515300036408
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 362,
+   "seconds": 3.6436199999880046
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 293,
+   "seconds": 2.6835835999809206
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 368,
+   "seconds": 3.7294203999917954
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 9.75514080002904
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 586,
+   "seconds": 9.470597900100984
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 295,
+   "seconds": 3.265752400038764
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1109,
+   "seconds": 42.997558500035666
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 547,
+   "seconds": 8.264697199920192
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 617,
+   "seconds": 11.937405499978922
+  },
+  {
+   "kind": "full",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "peak_mb": 1036,
+   "seconds": 38.20331490004901
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 357,
+   "seconds": 2.77755709993653
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 354,
+   "seconds": 2.870178999961354
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 541,
+   "seconds": 8.707396999932826
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 299,
+   "seconds": 2.8024259001249447
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 3.478850399958901
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 4.363832900067791
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 957,
+   "seconds": 41.19925680011511
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 517,
+   "seconds": 7.733742599957623
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 288,
+   "seconds": 2.85529029997997
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 4.045058300020173
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 741,
+   "seconds": 18.09958830010146
+  },
+  {
+   "kind": "full",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "peak_mb": 1035,
+   "seconds": 44.11885640001856
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 361,
+   "seconds": 4.927864300087094
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 293,
+   "seconds": 3.2957300000125542
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 367,
+   "seconds": 4.67876989999786
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 10.144890499999747
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 587,
+   "seconds": 10.77609569998458
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 295,
+   "seconds": 4.145322500029579
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1113,
+   "seconds": 38.601950800046325
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 546,
+   "seconds": 8.312968899961561
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 618,
+   "seconds": 11.528353700065054
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 356,
+   "seconds": 2.686551399878226
+  },
+  {
+   "kind": "full",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "peak_mb": 1037,
+   "seconds": 33.90185130003374
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 354,
+   "seconds": 3.4973225999856368
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 542,
+   "seconds": 9.121963300043717
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 299,
+   "seconds": 2.8611481999978423
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 3.990348699968308
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 4.190200399956666
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 956,
+   "seconds": 34.67121910001151
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 516,
+   "seconds": 8.455347600160167
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 288,
+   "seconds": 3.1467783000553027
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 3.616794899920933
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 742,
+   "seconds": 19.578535999986343
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 362,
+   "seconds": 4.628155300044455
+  },
+  {
+   "kind": "full",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "peak_mb": 1036,
+   "seconds": 33.78362090000883
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 293,
+   "seconds": 3.344357499969192
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 367,
+   "seconds": 4.467654899926856
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 11.203597499872558
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 586,
+   "seconds": 9.713076800107956
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 294,
+   "seconds": 3.5155159999849275
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1109,
+   "seconds": 33.73224159993697
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 547,
+   "seconds": 6.6733235999708995
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 617,
+   "seconds": 12.61005630006548
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 355,
+   "seconds": 3.694711000076495
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 354,
+   "seconds": 3.7356721999822184
+  },
+  {
+   "kind": "full",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "peak_mb": 1038,
+   "seconds": 37.54810430004727
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 541,
+   "seconds": 7.204117799876258
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 299,
+   "seconds": 2.747740999911912
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 3.761724999989383
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 4.275903500034474
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 957,
+   "seconds": 30.725740800029598
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 516,
+   "seconds": 8.337009100127034
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 288,
+   "seconds": 3.614011500030756
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 4.877578599960543
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 741,
+   "seconds": 18.160386799951084
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 362,
+   "seconds": 3.6715984999900684
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 292,
+   "seconds": 2.669501099968329
+  },
+  {
+   "kind": "full",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "peak_mb": 1038,
+   "seconds": 36.24050419998821
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 368,
+   "seconds": 4.682281999965198
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 11.477188099874184
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 587,
+   "seconds": 9.442819499992765
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 294,
+   "seconds": 3.2865549999987707
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1110,
+   "seconds": 33.5136182999704
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 546,
+   "seconds": 7.863875899929553
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 617,
+   "seconds": 10.465789500041865
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 354,
+   "seconds": 3.4274154000449926
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 355,
+   "seconds": 3.0677884001052007
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 542,
+   "seconds": 7.672817700076848
+  },
+  {
+   "kind": "full",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "peak_mb": 1038,
+   "seconds": 33.55345010000747
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 299,
+   "seconds": 3.1268421999411657
+  },
+  {
+   "kind": "reused",
+   "commit": "fd3a4580036e980bb921ecdfe8b5e2c8746ae848",
+   "digest": "82db6f0e536ac322",
+   "scanned": 7,
+   "reused": 2891,
+   "cache_mb": 22.668349,
+   "peak_mb": 309,
+   "seconds": 3.5801070999586955
+  },
+  {
+   "kind": "reused",
+   "commit": "2e15a0cfd3d37dcdc23fdc9d6ebb886b5342ad26",
+   "digest": "55b489f2dc754335",
+   "scanned": 29,
+   "reused": 2871,
+   "cache_mb": 23.228548,
+   "peak_mb": 329,
+   "seconds": 4.260037099942565
+  },
+  {
+   "kind": "reused",
+   "commit": "da46ac5af72c1e3c46b9297ab0b5a485b600e866",
+   "digest": "9a121112862c473b",
+   "scanned": 964,
+   "reused": 1936,
+   "cache_mb": 39.139885,
+   "peak_mb": 955,
+   "seconds": 30.12950339994859
+  },
+  {
+   "kind": "reused",
+   "commit": "f2f4d44476e0237916c37ff3cffcda2e8b87af8e",
+   "digest": "91390831b7762deb",
+   "scanned": 46,
+   "reused": 2854,
+   "cache_mb": 39.175522,
+   "peak_mb": 517,
+   "seconds": 6.800548499915749
+  },
+  {
+   "kind": "reused",
+   "commit": "766e2e9df4f49f5bc2bf42779dbbeb65ad5c9ecc",
+   "digest": "91390831b7762deb",
+   "scanned": 0,
+   "reused": 2900,
+   "cache_mb": 39.175522,
+   "peak_mb": 288,
+   "seconds": 2.7023029000265524
+  },
+  {
+   "kind": "reused",
+   "commit": "1373ed710e3c00782f403f446c86218ca0075128",
+   "digest": "eb68a4a6c1348c4a",
+   "scanned": 9,
+   "reused": 2891,
+   "cache_mb": 39.201256,
+   "peak_mb": 363,
+   "seconds": 4.219969799858518
+  },
+  {
+   "kind": "reused",
+   "commit": "7c0cb0c21e21a6e03eba8204ed1cbce126093a47",
+   "digest": "bfb7eaeb682f0b48",
+   "scanned": 630,
+   "reused": 2275,
+   "cache_mb": 40.498447,
+   "peak_mb": 742,
+   "seconds": 19.076710000052117
+  },
+  {
+   "kind": "reused",
+   "commit": "a500e153ff548eb7e197acbbce59a3aa42a86621",
+   "digest": "5a1e51e881155f01",
+   "scanned": 15,
+   "reused": 2890,
+   "cache_mb": 40.500464,
+   "peak_mb": 362,
+   "seconds": 4.749327500001527
+  },
+  {
+   "kind": "reused",
+   "commit": "67a3cecb1d8cd9f76ae37f0ac7b8ccc6fd92dc05",
+   "digest": "5a1e51e881155f01",
+   "scanned": 0,
+   "reused": 2905,
+   "cache_mb": 40.500464,
+   "peak_mb": 292,
+   "seconds": 3.0842128000222147
+  },
+  {
+   "kind": "reused",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "scanned": 10,
+   "reused": 2895,
+   "cache_mb": 40.509271,
+   "peak_mb": 367,
+   "seconds": 4.942584600066766
+  },
+  {
+   "kind": "full",
+   "commit": "ada0e0c11acad62838753fa7efb52d9fec84aa1f",
+   "digest": "94eec6d73c00c864",
+   "peak_mb": 1037,
+   "seconds": 33.40526770008728
+  },
+  {
+   "kind": "reused",
+   "commit": "5af270941840bc0a857aff8bc22d0b785861d094",
+   "digest": "d1665327374cd866",
+   "scanned": 401,
+   "reused": 2504,
+   "cache_mb": 40.723748,
+   "peak_mb": 579,
+   "seconds": 9.984715200029314
+  },
+  {
+   "kind": "reused",
+   "commit": "7131a970fdf1170822d2a31ff88b7366e0ac6266",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 196,
+   "reused": 2711,
+   "cache_mb": 41.263121,
+   "peak_mb": 587,
+   "seconds": 8.33803739992436
+  },
+  {
+   "kind": "reused",
+   "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+   "digest": "4bf2242a160b49e3",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 41.263121,
+   "peak_mb": 294,
+   "seconds": 3.0178529999684542
+  },
+  {
+   "kind": "reused",
+   "commit": "a5d732ff28dc300d00303451b52fecfb7d8411ca",
+   "digest": "f39083c000c370be",
+   "scanned": 1555,
+   "reused": 1352,
+   "cache_mb": 42.975203,
+   "peak_mb": 1108,
+   "seconds": 33.92145300004631
+  },
+  {
+   "kind": "reused",
+   "commit": "3a0e48d9a3c14cf425134dcabe2c515af8a82354",
+   "digest": "cbbf50ed4dffd7f1",
+   "scanned": 141,
+   "reused": 2766,
+   "cache_mb": 42.980073,
+   "peak_mb": 546,
+   "seconds": 6.798723399988376
+  },
+  {
+   "kind": "reused",
+   "commit": "6b68bf1c204f922c7e578fb7fbcc0e2b81d16203",
+   "digest": "b3a4a3b624e875fe",
+   "scanned": 238,
+   "reused": 2669,
+   "cache_mb": 43.028197,
+   "peak_mb": 617,
+   "seconds": 10.278331100009382
+  },
+  {
+   "kind": "reused",
+   "commit": "37f5094288719a7cf4eaf349e08db1de88af1a60",
+   "digest": "cb7d9606b9dbbe27",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.028349,
+   "peak_mb": 355,
+   "seconds": 2.986754799960181
+  },
+  {
+   "kind": "reused",
+   "commit": "04c1220e860b3d65ad4562bd7d3ea22f4e176604",
+   "digest": "37781f51469a4c34",
+   "scanned": 1,
+   "reused": 2906,
+   "cache_mb": 43.029831,
+   "peak_mb": 354,
+   "seconds": 3.2899413999402896
+  },
+  {
+   "kind": "reused",
+   "commit": "32422bc0e03eb6f099eaa327feba817a6a549190",
+   "digest": "f364b5377be8e631",
+   "scanned": 355,
+   "reused": 2552,
+   "cache_mb": 43.054511,
+   "peak_mb": 542,
+   "seconds": 7.8199982000514865
+  },
+  {
+   "kind": "reused",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "scanned": 0,
+   "reused": 2907,
+   "cache_mb": 43.054511,
+   "peak_mb": 299,
+   "seconds": 2.8237819999922067
+  },
+  {
+   "kind": "full",
+   "commit": "30e96205b5ec2045a8f298aea62f831a296eecfe",
+   "digest": "f364b5377be8e631",
+   "peak_mb": 1039,
+   "seconds": 33.517291199998
+  }
+ ],
+ "checks": [
+  {
+   "commit": "48b2b67cdb012524a22f49ecb0c725c4a405cf76",
+   "full": {
+    "digest": "fb3f1d1513afb03c",
+    "files": 35,
+    "peak_mb": 54,
+    "seconds": 1.126331500010565
+   },
+   "reused": {
+    "digest": "fb3f1d1513afb03c",
+    "files": 35,
+    "peak_mb": 53,
+    "seconds": 0.949889300041832
+   }
+  },
+  {
+   "commit": "48b2b67cdb012524a22f49ecb0c725c4a405cf76",
+   "full": {
+    "digest": "fb3f1d1513afb03c",
+    "files": 35,
+    "peak_mb": 54,
+    "seconds": 1.0174735999898985
+   },
+   "reused": {
+    "digest": "fb3f1d1513afb03c",
+    "files": 35,
+    "peak_mb": 53,
+    "seconds": 0.9671287999954075
+   }
+  },
+  {
+   "commit": "48b2b67cdb012524a22f49ecb0c725c4a405cf76",
+   "full": {
+    "digest": "fb3f1d1513afb03c",
+    "files": 35,
+    "peak_mb": 54,
+    "seconds": 1.0966247000033036
+   },
+   "reused": {
+    "digest": "fb3f1d1513afb03c",
+    "files": 35,
+    "peak_mb": 52,
+    "seconds": 1.117801999906078
+   }
+  },
+  {
+   "commit": "bc6bf262137cd12a04bff270fad068f76640aef6",
+   "full": {
+    "digest": "efd3fccdd3dff57f",
+    "files": 29,
+    "peak_mb": 61,
+    "seconds": 1.2430170000297949
+   },
+   "reused": {
+    "digest": "efd3fccdd3dff57f",
+    "files": 29,
+    "peak_mb": 59,
+    "seconds": 1.39343000005465
+   }
+  },
+  {
+   "commit": "bc6bf262137cd12a04bff270fad068f76640aef6",
+   "full": {
+    "digest": "efd3fccdd3dff57f",
+    "files": 29,
+    "peak_mb": 60,
+    "seconds": 1.5167035000631586
+   },
+   "reused": {
+    "digest": "efd3fccdd3dff57f",
+    "files": 29,
+    "peak_mb": 59,
+    "seconds": 1.3249641000293195
+   }
+  },
+  {
+   "commit": "bc6bf262137cd12a04bff270fad068f76640aef6",
+   "full": {
+    "digest": "efd3fccdd3dff57f",
+    "files": 29,
+    "peak_mb": 60,
+    "seconds": 1.4303309000097215
+   },
+   "reused": {
+    "digest": "efd3fccdd3dff57f",
+    "files": 29,
+    "peak_mb": 58,
+    "seconds": 1.2061210999963805
+   }
+  },
+  {
+   "commit": "b1d06156362717c1486aea06255e82fff896a107",
+   "full": {
+    "digest": "af5dda091cef2227",
+    "files": 83,
+    "peak_mb": 97,
+    "seconds": 2.6731884999899194
+   },
+   "reused": {
+    "digest": "af5dda091cef2227",
+    "files": 83,
+    "peak_mb": 86,
+    "seconds": 2.1599967000074685
+   }
+  },
+  {
+   "commit": "b1d06156362717c1486aea06255e82fff896a107",
+   "full": {
+    "digest": "af5dda091cef2227",
+    "files": 83,
+    "peak_mb": 97,
+    "seconds": 2.506925699999556
+   },
+   "reused": {
+    "digest": "af5dda091cef2227",
+    "files": 83,
+    "peak_mb": 86,
+    "seconds": 1.9136598999612033
+   }
+  },
+  {
+   "commit": "b1d06156362717c1486aea06255e82fff896a107",
+   "full": {
+    "digest": "af5dda091cef2227",
+    "files": 83,
+    "peak_mb": 97,
+    "seconds": 2.5213825999526307
+   },
+   "reused": {
+    "digest": "af5dda091cef2227",
+    "files": 83,
+    "peak_mb": 86,
+    "seconds": 1.938343200017698
+   }
+  },
+  {
+   "commit": "e1c8e7183ef995d699e56073a5329b609007eba3",
+   "full": {
+    "digest": "dc9bbc125240c188",
+    "files": 8,
+    "peak_mb": 75,
+    "seconds": 1.82419369998388
+   },
+   "reused": {
+    "digest": "dc9bbc125240c188",
+    "files": 8,
+    "peak_mb": 69,
+    "seconds": 1.397259799996391
+   }
+  },
+  {
+   "commit": "e1c8e7183ef995d699e56073a5329b609007eba3",
+   "full": {
+    "digest": "dc9bbc125240c188",
+    "files": 8,
+    "peak_mb": 75,
+    "seconds": 1.8521344000473619
+   },
+   "reused": {
+    "digest": "dc9bbc125240c188",
+    "files": 8,
+    "peak_mb": 70,
+    "seconds": 1.4193097000243142
+   }
+  },
+  {
+   "commit": "e1c8e7183ef995d699e56073a5329b609007eba3",
+   "full": {
+    "digest": "dc9bbc125240c188",
+    "files": 8,
+    "peak_mb": 75,
+    "seconds": 1.9072377999546006
+   },
+   "reused": {
+    "digest": "dc9bbc125240c188",
+    "files": 8,
+    "peak_mb": 70,
+    "seconds": 1.4867622000165284
+   }
+  },
+  {
+   "commit": "2472c031e1bd9403ec0261a58030c93d6ea930af",
+   "full": {
+    "digest": "f14d519cfdcab4c0",
+    "files": 101,
+    "peak_mb": 145,
+    "seconds": 4.160111699951813
+   },
+   "reused": {
+    "digest": "f14d519cfdcab4c0",
+    "files": 101,
+    "peak_mb": 120,
+    "seconds": 2.8330210999120027
+   }
+  },
+  {
+   "commit": "2472c031e1bd9403ec0261a58030c93d6ea930af",
+   "full": {
+    "digest": "f14d519cfdcab4c0",
+    "files": 101,
+    "peak_mb": 145,
+    "seconds": 4.119564300053753
+   },
+   "reused": {
+    "digest": "f14d519cfdcab4c0",
+    "files": 101,
+    "peak_mb": 120,
+    "seconds": 2.844024399993941
+   }
+  },
+  {
+   "commit": "2472c031e1bd9403ec0261a58030c93d6ea930af",
+   "full": {
+    "digest": "f14d519cfdcab4c0",
+    "files": 101,
+    "peak_mb": 145,
+    "seconds": 4.034089299966581
+   },
+   "reused": {
+    "digest": "f14d519cfdcab4c0",
+    "files": 101,
+    "peak_mb": 120,
+    "seconds": 2.970439999946393
+   }
+  },
+  {
+   "commit": "f76f8a85e44d72fdd6b9a94856ac7e27a58dc953",
+   "full": {
+    "digest": "2d21e444eb678498",
+    "files": 7,
+    "peak_mb": 138,
+    "seconds": 3.2240874000126496
+   },
+   "reused": {
+    "digest": "2d21e444eb678498",
+    "files": 7,
+    "peak_mb": 132,
+    "seconds": 2.5326477999333292
+   }
+  },
+  {
+   "commit": "f76f8a85e44d72fdd6b9a94856ac7e27a58dc953",
+   "full": {
+    "digest": "2d21e444eb678498",
+    "files": 7,
+    "peak_mb": 138,
+    "seconds": 2.946650500060059
+   },
+   "reused": {
+    "digest": "2d21e444eb678498",
+    "files": 7,
+    "peak_mb": 132,
+    "seconds": 2.569995699916035
+   }
+  },
+  {
+   "commit": "f76f8a85e44d72fdd6b9a94856ac7e27a58dc953",
+   "full": {
+    "digest": "2d21e444eb678498",
+    "files": 7,
+    "peak_mb": 138,
+    "seconds": 4.196833299938589
+   },
+   "reused": {
+    "digest": "2d21e444eb678498",
+    "files": 7,
+    "peak_mb": 132,
+    "seconds": 3.150405399966985
+   }
+  },
+  {
+   "commit": "be99863459abcf46f55cc24777a69c4fbf3ae0b9",
+   "full": {
+    "digest": "48b961b0dc308973",
+    "files": 7,
+    "peak_mb": 86,
+    "seconds": 2.0083895000861958
+   },
+   "reused": {
+    "digest": "48b961b0dc308973",
+    "files": 7,
+    "peak_mb": 86,
+    "seconds": 1.6660183999920264
+   }
+  },
+  {
+   "commit": "be99863459abcf46f55cc24777a69c4fbf3ae0b9",
+   "full": {
+    "digest": "48b961b0dc308973",
+    "files": 7,
+    "peak_mb": 86,
+    "seconds": 2.3925495999865234
+   },
+   "reused": {
+    "digest": "48b961b0dc308973",
+    "files": 7,
+    "peak_mb": 86,
+    "seconds": 1.8436056999489665
+   }
+  },
+  {
+   "commit": "be99863459abcf46f55cc24777a69c4fbf3ae0b9",
+   "full": {
+    "digest": "48b961b0dc308973",
+    "files": 7,
+    "peak_mb": 86,
+    "seconds": 2.7222724999301136
+   },
+   "reused": {
+    "digest": "48b961b0dc308973",
+    "files": 7,
+    "peak_mb": 85,
+    "seconds": 1.7677769999718294
+   }
+  },
+  {
+   "commit": "50eff94aa37cb8b0394643e9b5baca4352b9b096",
+   "full": {
+    "digest": "acf573800b4c8c8e",
+    "files": 8,
+    "peak_mb": 309,
+    "seconds": 9.500706199905835
+   },
+   "reused": {
+    "digest": "acf573800b4c8c8e",
+    "files": 8,
+    "peak_mb": 285,
+    "seconds": 7.639997299993411
+   }
+  },
+  {
+   "commit": "50eff94aa37cb8b0394643e9b5baca4352b9b096",
+   "full": {
+    "digest": "acf573800b4c8c8e",
+    "files": 8,
+    "peak_mb": 309,
+    "seconds": 12.550070700002834
+   },
+   "reused": {
+    "digest": "acf573800b4c8c8e",
+    "files": 8,
+    "peak_mb": 284,
+    "seconds": 8.057450900087133
+   }
+  },
+  {
+   "commit": "50eff94aa37cb8b0394643e9b5baca4352b9b096",
+   "full": {
+    "digest": "acf573800b4c8c8e",
+    "files": 8,
+    "peak_mb": 309,
+    "seconds": 8.127067400026135
+   },
+   "reused": {
+    "digest": "acf573800b4c8c8e",
+    "files": 8,
+    "peak_mb": 285,
+    "seconds": 7.041994599974714
+   }
+  },
+  {
+   "commit": "813e842cc7c818b308348b7682c77213317ad047",
+   "full": {
+    "digest": "3f61e16177859721",
+    "files": 87,
+    "peak_mb": 386,
+    "seconds": 9.829906299943104
+   },
+   "reused": {
+    "digest": "3f61e16177859721",
+    "files": 87,
+    "peak_mb": 316,
+    "seconds": 6.7571547999978065
+   }
+  },
+  {
+   "commit": "813e842cc7c818b308348b7682c77213317ad047",
+   "full": {
+    "digest": "3f61e16177859721",
+    "files": 87,
+    "peak_mb": 386,
+    "seconds": 10.213167699985206
+   },
+   "reused": {
+    "digest": "3f61e16177859721",
+    "files": 87,
+    "peak_mb": 316,
+    "seconds": 6.772669199970551
+   }
+  },
+  {
+   "commit": "813e842cc7c818b308348b7682c77213317ad047",
+   "full": {
+    "digest": "3f61e16177859721",
+    "files": 87,
+    "peak_mb": 385,
+    "seconds": 9.574978900025599
+   },
+   "reused": {
+    "digest": "3f61e16177859721",
+    "files": 87,
+    "peak_mb": 316,
+    "seconds": 6.556374900043011
+   }
+  },
+  {
+   "commit": "3dd2ea53123824b4d983d6abfa975d229b5a99e4",
+   "full": {
+    "digest": "258148c020df1227",
+    "files": 398,
+    "peak_mb": 844,
+    "seconds": 64.12692660000175
+   },
+   "reused": {
+    "digest": "258148c020df1227",
+    "files": 398,
+    "peak_mb": 662,
+    "seconds": 51.66110969998408
+   }
+  },
+  {
+   "commit": "3dd2ea53123824b4d983d6abfa975d229b5a99e4",
+   "full": {
+    "digest": "258148c020df1227",
+    "files": 398,
+    "peak_mb": 844,
+    "seconds": 61.85707059991546
+   },
+   "reused": {
+    "digest": "258148c020df1227",
+    "files": 398,
+    "peak_mb": 663,
+    "seconds": 57.97086679993663
+   }
+  },
+  {
+   "commit": "3dd2ea53123824b4d983d6abfa975d229b5a99e4",
+   "full": {
+    "digest": "258148c020df1227",
+    "files": 398,
+    "peak_mb": 843,
+    "seconds": 65.69785769993905
+   },
+   "reused": {
+    "digest": "258148c020df1227",
+    "files": 398,
+    "peak_mb": 662,
+    "seconds": 55.492386500001885
+   }
+  }
+ ]
+}
